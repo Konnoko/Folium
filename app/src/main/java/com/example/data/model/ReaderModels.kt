@@ -39,12 +39,34 @@ enum class TranslatorPreference(val id: String, val label: String, val descripti
     }
 }
 
+enum class AppLanguage(val id: String, val label: String) {
+    ES("es", "Español"),
+    EN("en", "English");
+
+    companion object {
+        fun fromId(id: String): AppLanguage =
+            entries.firstOrNull { it.id == id } ?: ES
+    }
+}
+
+enum class LibraryViewMode(val id: String) {
+    LIST("list"),
+    GRID("grid");
+
+    companion object {
+        fun fromId(id: String): LibraryViewMode =
+            entries.firstOrNull { it.id == id } ?: LIST
+    }
+}
+
 data class ReaderPreferences(
     val isDarkMode: Boolean = false,
     val fontSizeSp: Float = 18f,
     val lineHeightMultiplier: Float = 1.55f,
     val translatorPreference: TranslatorPreference = TranslatorPreference.ASK,
-    val pdfDarkFilter: Boolean = true
+    val pdfDarkFilter: Boolean = true,
+    val appLanguage: AppLanguage = AppLanguage.ES,
+    val libraryViewMode: LibraryViewMode = LibraryViewMode.LIST
 )
 
 @Entity(tableName = "books")

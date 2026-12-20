@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
@@ -18,6 +19,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.ui.i18n.LocalFolioStrings
+import com.example.ui.i18n.stringsFor
 import com.example.ui.library.LibraryScreen
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.reader.ReaderScreen
@@ -57,42 +60,46 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            FolioTheme(darkTheme = prefs.isDarkMode) {
-                val navController = rememberNavController()
+            val strings = stringsFor(prefs.appLanguage)
 
-                LaunchedEffect(incomingUri) {
-                    if (incomingUri != null) {
-                        libraryViewModel.importDocument(incomingUri) { newBookId ->
-                            navController.navigate("reader/$newBookId")
+            CompositionLocalProvider(LocalFolioStrings provides strings) {
+                FolioTheme(darkTheme = prefs.isDarkMode) {
+                    val navController = rememberNavController()
+
+                    LaunchedEffect(incomingUri) {
+                        if (incomingUri != null) {
+                            libraryViewModel.importDocument(incomingUri) { newBookId ->
+                                navController.navigate("reader/$newBookId")
+                            }
                         }
                     }
-                }
 
-                NavHost(
-                    navController = navController,
-                    startDestination = "library"
-                ) {
-                    composable(route = "library") {
-                        LibraryScreen(
-                            viewModel = libraryViewModel,
-                            onOpenBook = { bookId ->
-                                navController.navigate("reader/$bookId")
-                            }
-                        )
-                    }
-                    composable(
-                        route = "reader/{bookId}",
-                        arguments = listOf(navArgument("bookId") { type = NavType.LongType })
-                    ) { backStackEntry ->
-                        val bookId = backStackEntry.arguments?.getLong("bookId") ?: return@composable
-                        val readerViewModel: ReaderViewModel = viewModel(
-                            key = "reader_$bookId",
-                            factory = ReaderViewModel.Factory(application, bookId)
-                        )
-                        ReaderScreen(
-                            viewModel = readerViewModel,
-                            onBack = { navController.popBackStack() }
-                        )
+                    NavHost(
+                        navController = navController,
+                        startDestination = "library"
+                    ) {
+                        composable(route = "library") {
+                            LibraryScreen(
+                                viewModel = libraryViewModel,
+                                onOpenBook = { bookId ->
+                                    navController.navigate("reader/$bookId")
+                                }
+                            )
+                        }
+                        composable(
+                            route = "reader/{bookId}",
+                            arguments = listOf(navArgument("bookId") { type = NavType.LongType })
+                        ) { backStackEntry ->
+                            val bookId = backStackEntry.arguments?.getLong("bookId") ?: return@composable
+                            val readerViewModel: ReaderViewModel = viewModel(
+                                key = "reader_$bookId",
+                                factory = ReaderViewModel.Factory(application, bookId)
+                            )
+                            ReaderScreen(
+                                viewModel = readerViewModel,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
                     }
                 }
             }

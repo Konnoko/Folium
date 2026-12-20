@@ -15,21 +15,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -40,10 +37,12 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -72,19 +71,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
 import com.example.data.model.BookEntity
 import com.example.data.model.BookWithAnnotationCount
 import com.example.data.model.DocumentFormat
+import com.example.data.model.LibraryViewMode
 import com.example.reader.TranslatorLauncher
+import com.example.ui.components.LibrarySettingsSheet
 import com.example.ui.components.MatteFormatBadge
 import com.example.ui.components.MatteOutlineChip
 import com.example.ui.components.TranslatorSettingsSheet
+import com.example.ui.i18n.LocalFolioStrings
 
 @Composable
 fun LibraryScreen(
@@ -94,8 +94,10 @@ fun LibraryScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val s = LocalFolioStrings.current
 
     var showSearch by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
     var showTranslatorSheet by remember { mutableStateOf(false) }
     var bookToDelete by remember { mutableStateOf<BookEntity?>(null) }
 
@@ -152,14 +154,14 @@ fun LibraryScreen(
                     } else {
                         Icon(
                             imageVector = Icons.Outlined.Add,
-                            contentDescription = stringResource(R.string.import_document),
+                            contentDescription = s.importDocument,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 },
                 text = {
                     Text(
-                        text = stringResource(R.string.import_document),
+                        text = s.importDocument,
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -171,26 +173,19 @@ fun LibraryScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Minimalist Matte Top Bar
+            // Clean Minimalist Matte Top Bar (no subtitle)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
+                    .padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = stringResource(R.string.library_title),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = stringResource(R.string.library_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = s.libraryTitle,
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
@@ -202,20 +197,28 @@ fun LibraryScreen(
                     ) {
                         Icon(
                             imageVector = if (showSearch) Icons.Outlined.Close else Icons.Outlined.Search,
-                            contentDescription = "Buscar",
+                            contentDescription = s.search,
                             modifier = Modifier.size(22.dp),
                             tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
 
                     IconButton(
-                        onClick = { showTranslatorSheet = true },
-                        modifier = Modifier.testTag("translator_settings_button")
+                        onClick = { viewModel.toggleLibraryViewMode() },
+                        modifier = Modifier.testTag("layout_toggle_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Translate,
-                            contentDescription = stringResource(R.string.translator_settings),
-                            modifier = Modifier.size(22.dp),
+                            imageVector = if (prefs.libraryViewMode == LibraryViewMode.GRID) {
+                                Icons.Outlined.ViewAgenda
+                            } else {
+                                Icons.Outlined.GridView
+                            },
+                            contentDescription = if (prefs.libraryViewMode == LibraryViewMode.GRID) {
+                                s.viewList
+                            } else {
+                                s.viewGrid
+                            },
+                            modifier = Modifier.size(21.dp),
                             tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
@@ -226,8 +229,20 @@ fun LibraryScreen(
                     ) {
                         Icon(
                             imageVector = if (prefs.isDarkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                            contentDescription = if (prefs.isDarkMode) stringResource(R.string.light_mode) else stringResource(R.string.dark_mode),
-                            modifier = Modifier.size(22.dp),
+                            contentDescription = if (prefs.isDarkMode) s.lightMode else s.darkMode,
+                            modifier = Modifier.size(21.dp),
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { showSettingsSheet = true },
+                        modifier = Modifier.testTag("library_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = s.settings,
+                            modifier = Modifier.size(21.dp),
                             tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
@@ -242,7 +257,7 @@ fun LibraryScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 6.dp)
                         .testTag("library_search_input"),
-                    placeholder = { Text("Buscar por título o autor…") },
+                    placeholder = { Text(s.searchPlaceholder) },
                     singleLine = true,
                     shape = MaterialTheme.shapes.medium,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -263,8 +278,14 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 LibraryFilter.entries.forEach { filter ->
+                    val label = when (filter) {
+                        LibraryFilter.ALL -> s.filterAll
+                        LibraryFilter.PDF -> s.filterPdf
+                        LibraryFilter.EPUB -> s.filterEpub
+                        LibraryFilter.ANNOTATED -> s.filterAnnotated
+                    }
                     MatteOutlineChip(
-                        label = filter.label,
+                        label = label,
                         selected = uiState.selectedFilter == filter,
                         onClick = { viewModel.setFilter(filter) },
                         modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
@@ -283,7 +304,14 @@ fun LibraryScreen(
                 )
             } else {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val columns = if (maxWidth >= 680.dp) 2 else 1
+                    val columns = when {
+                        prefs.libraryViewMode == LibraryViewMode.GRID && maxWidth >= 720.dp -> 3
+                        prefs.libraryViewMode == LibraryViewMode.GRID -> 2
+                        maxWidth >= 680.dp -> 2
+                        else -> 1
+                    }
+                    val isGrid = prefs.libraryViewMode == LibraryViewMode.GRID
+
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
                         modifier = Modifier.fillMaxSize(),
@@ -293,20 +321,46 @@ fun LibraryScreen(
                             top = 16.dp,
                             bottom = 96.dp
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(uiState.books, key = { it.book.id }) { item ->
-                            MatteBookCard(
-                                item = item,
-                                onClick = { onOpenBook(item.book.id) },
-                                onDeleteClick = { bookToDelete = item.book }
-                            )
+                            if (isGrid) {
+                                MatteBookGridCard(
+                                    item = item,
+                                    onClick = { onOpenBook(item.book.id) },
+                                    onDeleteClick = { bookToDelete = item.book }
+                                )
+                            } else {
+                                MatteBookListCard(
+                                    item = item,
+                                    onClick = { onOpenBook(item.book.id) },
+                                    onDeleteClick = { bookToDelete = item.book }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showSettingsSheet) {
+        val availability = remember(showSettingsSheet) {
+            TranslatorLauncher.checkAvailability(context)
+        }
+        LibrarySettingsSheet(
+            preferences = prefs,
+            availability = availability,
+            onSelectLanguage = viewModel::setAppLanguage,
+            onSelectViewMode = viewModel::setLibraryViewMode,
+            onToggleDarkMode = viewModel::toggleDarkMode,
+            onOpenTranslatorSettings = {
+                showSettingsSheet = false
+                showTranslatorSheet = true
+            },
+            onDismiss = { showSettingsSheet = false }
+        )
     }
 
     if (showTranslatorSheet) {
@@ -328,10 +382,10 @@ fun LibraryScreen(
         AlertDialog(
             onDismissRequest = { bookToDelete = null },
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Eliminar documento", style = MaterialTheme.typography.titleLarge) },
+            title = { Text(s.deleteDocumentTitle, style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    "Se eliminará «${pending.title}» y todas sus anotaciones de tu biblioteca local.",
+                    s.deleteDocumentBody(pending.title),
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -343,12 +397,12 @@ fun LibraryScreen(
                     },
                     modifier = Modifier.testTag("confirm_delete_book_button")
                 ) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                    Text(s.delete, color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { bookToDelete = null }) {
-                    Text(stringResource(R.string.close))
+                    Text(s.close)
                 }
             }
         )
@@ -356,12 +410,14 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun MatteBookCard(
+private fun MatteBookListCard(
     item: BookWithAnnotationCount,
     onClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     val book = item.book
+    val s = LocalFolioStrings.current
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -377,7 +433,7 @@ private fun MatteBookCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(132.dp)
+                .heightIn(min = 132.dp)
         ) {
             // Minimalist matte book spine stripe
             Box(
@@ -390,8 +446,8 @@ private fun MatteBookCard(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = 8.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .padding(start = 16.dp, top = 12.dp, bottom = 14.dp, end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -429,18 +485,21 @@ private fun MatteBookCard(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Eliminar ${book.title}",
+                            contentDescription = "${s.delete} ${book.title}",
                             modifier = Modifier.size(19.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                Column {
+                Column(
+                    modifier = Modifier.padding(end = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
                         text = book.title,
                         style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -454,7 +513,9 @@ private fun MatteBookCard(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 10.dp, top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -467,9 +528,9 @@ private fun MatteBookCard(
                         trackColor = MaterialTheme.colorScheme.outlineVariant
                     )
                     val unitLabel = if (book.documentFormat == DocumentFormat.PDF) {
-                        "Pág. ${book.currentUnit + 1}/${book.totalUnits}"
+                        s.pageShort(book.currentUnit + 1, book.totalUnits)
                     } else {
-                        "Cap. ${book.currentUnit + 1}/${book.totalUnits}"
+                        s.chapterShort(book.currentUnit + 1, book.totalUnits)
                     }
                     Text(
                         text = unitLabel,
@@ -484,10 +545,145 @@ private fun MatteBookCard(
 }
 
 @Composable
+private fun MatteBookGridCard(
+    item: BookWithAnnotationCount,
+    onClick: () -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    val book = item.book
+    val s = LocalFolioStrings.current
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(216.dp)
+            .testTag("book_card_${book.id}")
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Minimalist top spine accent bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        MatteFormatBadge(label = book.documentFormat.label)
+                        if (item.annotationCount > 0) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.BookmarkBorder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${item.annotationCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onDeleteClick,
+                        modifier = Modifier.testTag("delete_book_${book.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "${s.delete} ${book.title}",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp, top = 4.dp, bottom = 6.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = book.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = book.author,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    LinearProgressIndicator(
+                        progress = { book.progressFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    val unitLabel = if (book.documentFormat == DocumentFormat.PDF) {
+                        s.pageShort(book.currentUnit + 1, book.totalUnits)
+                    } else {
+                        s.chapterShort(book.currentUnit + 1, book.totalUnits)
+                    }
+                    Text(
+                        text = unitLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyLibraryState(
     hasSearchOrFilter: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val s = LocalFolioStrings.current
+
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.widthIn(max = 360.dp),
@@ -501,15 +697,11 @@ private fun EmptyLibraryState(
                 tint = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = if (hasSearchOrFilter) "Sin coincidencias" else stringResource(R.string.empty_library_title),
+                text = if (hasSearchOrFilter) s.noMatchesTitle else s.emptyLibraryTitle,
                 style = MaterialTheme.typography.titleLarge
             )
             Text(
-                text = if (hasSearchOrFilter) {
-                    "Prueba con otro filtro o término de búsqueda."
-                } else {
-                    stringResource(R.string.empty_library_body)
-                },
+                text = if (hasSearchOrFilter) s.noMatchesBody else s.emptyLibraryBody,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

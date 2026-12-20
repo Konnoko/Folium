@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AnnotationEntity
+import com.example.data.model.AppLanguage
 import com.example.data.model.ReaderPreferences
 import com.example.data.model.TranslatorPreference
 import com.example.reader.ActiveTextSelection
@@ -87,6 +88,7 @@ import com.example.reader.EpubBlockType
 import com.example.reader.SelectionGranularity
 import com.example.reader.TranslatorAvailability
 import com.example.reader.TranslatorTarget
+import com.example.ui.i18n.LocalFolioStrings
 import com.example.ui.theme.HighlightTone
 import com.example.ui.theme.NewsreaderFontFamily
 
@@ -182,9 +184,7 @@ fun SelectableReaderParagraph(
 
     val content = @Composable {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = if (isSelectedBlock) 28.dp else 0.dp)
+            modifier = Modifier.fillMaxWidth()
         ) {
             Text(
                 text = annotatedText,
@@ -227,13 +227,13 @@ fun SelectableReaderParagraph(
                 val endBox = layout.getBoundingBox(safeEnd)
                 val handleTouchSizePx = with(density) { 48.dp.roundToPx() }
                 val handleHalfPx = handleTouchSizePx / 2
-                val stemHeightPx = with(density) { 10.dp.roundToPx() }
+                val stemHeightPx = with(density) { 8.dp.roundToPx() }
 
-                // Start handle: anchored at bottom-left of first selected character
+                // Start handle: anchored at top-left of first selected character, pointing UP
                 DraggableSelectionHandle(
                     isStart = true,
                     anchorX = startBox.left,
-                    anchorY = startBox.bottom,
+                    anchorY = startBox.top,
                     lineHeightPx = (startBox.bottom - startBox.top).coerceAtLeast(1f),
                     fillColor = handleFill,
                     ringColor = handleRing,
@@ -242,7 +242,7 @@ fun SelectableReaderParagraph(
                         .offset {
                             IntOffset(
                                 x = (startBox.left - handleHalfPx).roundToInt(),
-                                y = (startBox.bottom - 4f).roundToInt()
+                                y = (startBox.top - handleTouchSizePx + 4f).roundToInt()
                             )
                         }
                         .testTag("selection_handle_start"),
@@ -354,7 +354,11 @@ private fun DraggableSelectionHandle(
                     onDragStart = {
                         trackedParagraphPos = Offset(
                             x = latestAnchorX,
-                            y = latestAnchorY - latestLineHeight * 0.45f
+                            y = if (isStart) {
+                                latestAnchorY + latestLineHeight * 0.45f
+                            } else {
+                                latestAnchorY - latestLineHeight * 0.45f
+                            }
                         )
                     },
                     onDrag = { change, dragAmount ->
@@ -367,15 +371,19 @@ private fun DraggableSelectionHandle(
     ) {
         Canvas(modifier = Modifier.size(48.dp)) {
             val centerX = size.width / 2f
-            val stemTop = 0f
-            val stemBottom = stemHeightPx.toFloat().coerceAtLeast(8.dp.toPx())
-            val knobRadius = 8.dp.toPx()
-            val knobCenter = Offset(centerX, stemBottom + knobRadius * 0.8f)
+            val knobRadius = 7.dp.toPx()
+            val stemLen = stemHeightPx.toFloat().coerceAtLeast(6.dp.toPx())
+            val stemAnchorY = if (isStart) size.height else 0f
+            val knobCenter = if (isStart) {
+                Offset(centerX, size.height - stemLen - knobRadius * 0.8f)
+            } else {
+                Offset(centerX, stemLen + knobRadius * 0.8f)
+            }
 
             // Thin vertical pin attaching to the text line
             drawLine(
                 color = fillColor,
-                start = Offset(centerX, stemTop),
+                start = Offset(centerX, stemAnchorY),
                 end = Offset(centerX, knobCenter.y),
                 strokeWidth = 2.5.dp.toPx(),
                 cap = StrokeCap.Round
@@ -416,6 +424,8 @@ fun SelectionActionDock(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val s = LocalFolioStrings.current
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -451,7 +461,7 @@ fun SelectionActionDock(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
-                        contentDescription = "Cerrar selección",
+                        contentDescription = s.closeSelection,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -467,13 +477,13 @@ fun SelectionActionDock(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     GranularityPill(
-                        label = "Palabra",
+                        label = s.wordPill,
                         selected = selection.granularity == SelectionGranularity.WORD,
                         onClick = { onGranularityChange(SelectionGranularity.WORD) },
                         modifier = Modifier.testTag("select_word_pill")
                     )
                     GranularityPill(
-                        label = "Frase entera",
+                        label = s.sentencePill,
                         selected = selection.granularity == SelectionGranularity.SENTENCE,
                         onClick = { onGranularityChange(SelectionGranularity.SENTENCE) },
                         modifier = Modifier.testTag("select_sentence_pill")
@@ -495,10 +505,10 @@ fun SelectionActionDock(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                                contentDescription = "Ampliar izquierda",
+                                contentDescription = s.expandWord,
                                 modifier = Modifier.size(16.dp)
                             )
-                            Text("Palabra", style = MaterialTheme.typography.labelSmall)
+                            Text(s.expandWord, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                     Surface(
@@ -515,10 +525,10 @@ fun SelectionActionDock(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Palabra", style = MaterialTheme.typography.labelSmall)
+                            Text(s.expandWord, style = MaterialTheme.typography.labelSmall)
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                contentDescription = "Ampliar derecha",
+                                contentDescription = s.expandWord,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -543,7 +553,7 @@ fun SelectionActionDock(
                             modifier = Modifier.testTag("translate_deepl_button")
                         )
                         DockPrimaryButton(
-                            label = "Google Traductor",
+                            label = s.googleTranslateName,
                             icon = Icons.Outlined.Translate,
                             onClick = { onTranslate(TranslatorTarget.GOOGLE_TRANSLATE) },
                             modifier = Modifier.testTag("translate_google_button")
@@ -551,7 +561,7 @@ fun SelectionActionDock(
                     }
                     TranslatorPreference.DEEPL -> {
                         DockPrimaryButton(
-                            label = "Traducir (DeepL)",
+                            label = s.translateWithDeepL,
                             icon = Icons.Outlined.Translate,
                             onClick = { onTranslate(TranslatorTarget.DEEPL) },
                             modifier = Modifier.testTag("translate_deepl_button")
@@ -565,7 +575,7 @@ fun SelectionActionDock(
                     }
                     TranslatorPreference.GOOGLE_TRANSLATE -> {
                         DockPrimaryButton(
-                            label = "Google Traductor",
+                            label = s.googleTranslateName,
                             icon = Icons.Outlined.Translate,
                             onClick = { onTranslate(TranslatorTarget.GOOGLE_TRANSLATE) },
                             modifier = Modifier.testTag("translate_google_button")
@@ -580,14 +590,14 @@ fun SelectionActionDock(
                 }
 
                 DockSecondaryButton(
-                    label = "Anotar",
+                    label = s.annotate,
                     icon = Icons.Outlined.EditNote,
                     onClick = onAnnotate,
                     modifier = Modifier.testTag("annotate_selection_button")
                 )
 
                 DockSecondaryButton(
-                    label = "Copiar",
+                    label = s.copy,
                     icon = Icons.Outlined.ContentCopy,
                     onClick = onCopy,
                     modifier = Modifier.testTag("copy_selection_button")
@@ -704,6 +714,7 @@ fun AnnotationEditorSheet(
     onDelete: ((Long) -> Unit)?,
     onDismiss: () -> Unit
 ) {
+    val s = LocalFolioStrings.current
     var quoteText by remember(initialQuote, existingAnnotation) {
         mutableStateOf(existingAnnotation?.selectedText ?: initialQuote)
     }
@@ -728,14 +739,14 @@ fun AnnotationEditorSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = if (existingAnnotation == null) "Nueva anotación" else "Editar anotación",
+                text = if (existingAnnotation == null) s.newAnnotationTitle else s.editAnnotationTitle,
                 style = MaterialTheme.typography.titleLarge
             )
 
             OutlinedTextField(
                 value = quoteText,
                 onValueChange = { quoteText = it },
-                label = { Text("Fragmento o cita") },
+                label = { Text(s.quoteInputLabel) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("annotation_quote_input"),
@@ -749,8 +760,8 @@ fun AnnotationEditorSheet(
             OutlinedTextField(
                 value = noteText,
                 onValueChange = { noteText = it },
-                label = { Text("Tu nota") },
-                placeholder = { Text("Escribe una reflexión o definición…") },
+                label = { Text(s.noteInputLabel) },
+                placeholder = { Text(s.noteInputPlaceholder) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("annotation_note_input"),
@@ -764,7 +775,7 @@ fun AnnotationEditorSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Tono de subrayado",
+                    text = s.highlightToneLabel,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -816,7 +827,7 @@ fun AnnotationEditorSheet(
                             tint = MaterialTheme.colorScheme.error
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Eliminar", color = MaterialTheme.colorScheme.error)
+                        Text(s.delete, color = MaterialTheme.colorScheme.error)
                     }
                 } else {
                     Spacer(modifier = Modifier.width(1.dp))
@@ -824,7 +835,7 @@ fun AnnotationEditorSheet(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = onDismiss) {
-                        Text("Cancelar")
+                        Text(s.cancel)
                     }
                     Surface(
                         modifier = Modifier
@@ -839,7 +850,7 @@ fun AnnotationEditorSheet(
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     ) {
                         Text(
-                            text = "Guardar",
+                            text = s.save,
                             style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
                         )
@@ -861,6 +872,8 @@ fun AnnotationsListSheet(
     onAddPageNote: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = LocalFolioStrings.current
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -889,7 +902,7 @@ fun AnnotationsListSheet(
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
-                        text = "Anotaciones (${annotations.size})",
+                        text = s.annotationsTitle(annotations.size),
                         style = MaterialTheme.typography.titleLarge
                     )
                 }
@@ -902,7 +915,7 @@ fun AnnotationsListSheet(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Share,
-                                contentDescription = "Exportar anotaciones",
+                                contentDescription = s.exportAnnotations,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -911,7 +924,7 @@ fun AnnotationsListSheet(
                         onClick = onAddPageNote,
                         modifier = Modifier.testTag("add_page_note_button")
                     ) {
-                        Text("+ Nota aquí")
+                        Text(s.addPageNote)
                     }
                 }
             }
@@ -923,7 +936,7 @@ fun AnnotationsListSheet(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Text(
-                        text = "Toca cualquier palabra o frase del documento para subrayarla, traducirla o guardar una nota.",
+                        text = s.emptyAnnotationsBody,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp)
@@ -974,14 +987,14 @@ fun AnnotationsListSheet(
                                             IconButton(onClick = { onEditAnnotation(item) }) {
                                                 Icon(
                                                     imageVector = Icons.Outlined.EditNote,
-                                                    contentDescription = "Editar anotación",
+                                                    contentDescription = s.editAnnotationTitle,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                             IconButton(onClick = { onDeleteAnnotation(item.id) }) {
                                                 Icon(
                                                     imageVector = Icons.Outlined.DeleteOutline,
-                                                    contentDescription = "Eliminar anotación",
+                                                    contentDescription = s.delete,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
@@ -1086,6 +1099,7 @@ fun ReaderSettingsSheet(
     preferences: ReaderPreferences,
     isPdf: Boolean,
     availability: TranslatorAvailability,
+    onSelectLanguage: (AppLanguage) -> Unit,
     onToggleDarkMode: () -> Unit,
     onTogglePdfDarkFilter: (Boolean) -> Unit,
     onAdjustFontSize: (Float) -> Unit,
@@ -1093,6 +1107,8 @@ fun ReaderSettingsSheet(
     onOpenTranslatorPicker: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = LocalFolioStrings.current
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -1104,19 +1120,38 @@ fun ReaderSettingsSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Ajustes de lectura", style = MaterialTheme.typography.titleLarge)
+            Text(s.readingSettingsTitle, style = MaterialTheme.typography.titleLarge)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("Modo oscuro mate", style = MaterialTheme.typography.titleSmall)
+                Text(s.languageLabel, style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppLanguage.entries.forEach { lang ->
+                        GranularityPill(
+                            label = lang.label,
+                            selected = lang == preferences.appLanguage,
+                            onClick = { onSelectLanguage(lang) }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(s.darkModeMatteTitle, style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Obsidiana mate para lectura nocturna",
+                        s.darkModeMatteSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1137,10 +1172,10 @@ fun ReaderSettingsSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Invertir PDF en modo oscuro", style = MaterialTheme.typography.titleSmall)
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(s.pdfDarkFilterTitle, style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Adapta láminas blancas a fondo oscuro mate",
+                            s.pdfDarkFilterSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1164,7 +1199,7 @@ fun ReaderSettingsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Tamaño de letra", style = MaterialTheme.typography.titleSmall)
+                Text(s.fontSizeLabel, style = MaterialTheme.typography.titleSmall)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1212,12 +1247,12 @@ fun ReaderSettingsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Interlineado", style = MaterialTheme.typography.titleSmall)
+                Text(s.lineSpacingLabel, style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
-                        "Compacto" to 1.35f,
-                        "Medio" to 1.55f,
-                        "Amplio" to 1.8f
+                        s.spacingCompact to 1.35f,
+                        s.spacingMedium to 1.55f,
+                        s.spacingWide to 1.8f
                     ).forEach { (label, mult) ->
                         val selected = kotlin.math.abs(preferences.lineHeightMultiplier - mult) < 0.08f
                         GranularityPill(
@@ -1248,14 +1283,14 @@ fun ReaderSettingsSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text("Traductor predeterminado", style = MaterialTheme.typography.titleSmall)
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(s.translatorDefaultLabel, style = MaterialTheme.typography.titleSmall)
                         val installedSummary = buildList {
                             if (availability.deeplInstalled) add("DeepL")
                             if (availability.googleInstalled) add("Google")
-                        }.joinToString(" · ").ifBlank { "Sin apps instaladas" }
+                        }.joinToString(" · ").ifBlank { s.notInstalledApps }
                         Text(
-                            text = "${preferences.translatorPreference.label} ($installedSummary)",
+                            text = "${s.translatorPrefLabel(preferences.translatorPreference)} ($installedSummary)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

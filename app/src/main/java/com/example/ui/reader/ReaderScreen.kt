@@ -99,6 +99,7 @@ import com.example.reader.TranslatorLauncher
 import com.example.reader.TranslatorTarget
 import com.example.ui.components.TranslatorNotInstalledDialog
 import com.example.ui.components.TranslatorSettingsSheet
+import com.example.ui.i18n.LocalFolioStrings
 
 // Matte dark reading filter for PDF bitmaps: #FFFFFF -> #12110F, #000000 -> #E3DFD6
 private val MatteDarkPdfMatrix = ColorMatrix(
@@ -118,6 +119,7 @@ fun ReaderScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val s = LocalFolioStrings.current
 
     var showAnnotationsSheet by remember { mutableStateOf(false) }
     var showTocSheet by remember { mutableStateOf(false) }
@@ -191,18 +193,18 @@ fun ReaderScreen(
                             .padding(horizontal = 4.dp)
                     ) {
                         Text(
-                            text = book?.title ?: "Cargando…",
+                            text = book?.title ?: s.loading,
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         val subtitle = if (isPdf) {
-                            "PDF · Página ${uiState.currentUnit + 1} de ${uiState.totalUnits}"
+                            "PDF · ${s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)}"
                         } else {
                             val chTitle = uiState.epubBook?.chapters?.getOrNull(uiState.currentUnit)?.title
                             if (!chTitle.isNullOrBlank()) chTitle
-                            else "Capítulo ${uiState.currentUnit + 1} de ${uiState.totalUnits}"
+                            else s.chapterShort(uiState.currentUnit + 1, uiState.totalUnits)
                         }
                         Text(
                             text = subtitle,
@@ -303,7 +305,7 @@ fun ReaderScreen(
                     onCopy = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("Folio", activeSelection.selectedText))
-                        viewModel.showStatus("Texto copiado al portapapeles")
+                        viewModel.showStatus(s.copiedToClipboard)
                     },
                     onDismiss = viewModel::clearSelection
                 )
@@ -311,8 +313,8 @@ fun ReaderScreen(
                 ReaderBottomNavigator(
                     currentUnit = uiState.currentUnit,
                     totalUnits = uiState.totalUnits,
-                    unitLabel = if (isPdf) "Pág. ${uiState.currentUnit + 1} / ${uiState.totalUnits}"
-                    else "Cap. ${uiState.currentUnit + 1} / ${uiState.totalUnits}",
+                    unitLabel = if (isPdf) s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)
+                    else s.chapterShort(uiState.currentUnit + 1, uiState.totalUnits),
                     onPrev = viewModel::previousUnit,
                     onNext = viewModel::nextUnit,
                     onOpenToc = { showTocSheet = true }
@@ -399,7 +401,7 @@ fun ReaderScreen(
                             ) {
                                 item(key = "hint_banner") {
                                     Text(
-                                        text = "Toca una palabra · Doble toque frase · Arrastra los agarradores",
+                                        text = s.readerHint,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -474,7 +476,7 @@ fun ReaderScreen(
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, exported)
                 }
-                context.startActivity(Intent.createChooser(shareIntent, "Exportar anotaciones"))
+                context.startActivity(Intent.createChooser(shareIntent, s.exportAnnotations))
             },
             onAddPageNote = {
                 showAnnotationsSheet = false
@@ -487,14 +489,14 @@ fun ReaderScreen(
     // TOC Sheet
     if (showTocSheet) {
         val tocItems = if (isPdf) {
-            (1..uiState.totalUnits).map { "Página $it" }
+            (1..uiState.totalUnits).map { s.pageLabel(it) }
         } else {
             uiState.epubBook?.chapters?.mapIndexed { index, ch ->
-                ch.title.ifBlank { "Capítulo ${index + 1}" }
+                ch.title.ifBlank { s.chapterLabel(index + 1) }
             }.orEmpty()
         }
         TocSheet(
-            title = if (isPdf) "Ir a página" else stringResource(R.string.toc_title),
+            title = if (isPdf) s.goToPageTitle else s.tocTitle,
             items = tocItems,
             currentIndex = uiState.currentUnit,
             onSelectIndex = viewModel::goToUnit,
@@ -509,6 +511,7 @@ fun ReaderScreen(
             preferences = prefs,
             isPdf = isPdf,
             availability = availability,
+            onSelectLanguage = viewModel::setAppLanguage,
             onToggleDarkMode = viewModel::toggleDarkMode,
             onTogglePdfDarkFilter = viewModel::setPdfDarkFilter,
             onAdjustFontSize = viewModel::adjustFontSize,
@@ -655,7 +658,7 @@ private fun PdfPageViewer(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Seleccionar texto",
+                        text = LocalFolioStrings.current.selectTextPill,
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -677,6 +680,7 @@ private fun PdfTextReflowViewer(
     onUpdateRange: (Int, String, IntRange) -> Unit,
     onBackToPageMode: () -> Unit
 ) {
+    val s = LocalFolioStrings.current
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         if (paragraphs.isEmpty()) {
             Column(
@@ -687,7 +691,7 @@ private fun PdfTextReflowViewer(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Esta página no contiene texto extraíble (posible imagen escaneada).",
+                    text = s.pdfNoTextBody,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -701,7 +705,7 @@ private fun PdfTextReflowViewer(
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ) {
                     Text(
-                        text = "Volver a vista página",
+                        text = s.backToPageMode,
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     )
@@ -722,7 +726,7 @@ private fun PdfTextReflowViewer(
             ) {
                 item(key = "pdf_text_hint") {
                     Text(
-                        text = "Vista texto · Toca una palabra · Arrastra los agarradores",
+                        text = s.pdfTextHint,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

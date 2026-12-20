@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Shop
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -25,18 +27,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.AppLanguage
+import com.example.data.model.LibraryViewMode
+import com.example.data.model.ReaderPreferences
 import com.example.data.model.TranslatorPreference
 import com.example.reader.TranslatorAvailability
 import com.example.reader.TranslatorTarget
+import com.example.ui.i18n.LocalFolioStrings
 
 @Composable
 fun MatteFormatBadge(
@@ -67,6 +77,7 @@ fun MatteOutlineChip(
 ) {
     Surface(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(MaterialTheme.shapes.small)
             .clickable(onClick = onClick),
         shape = MaterialTheme.shapes.small,
@@ -87,12 +98,221 @@ fun MatteOutlineChip(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun LibrarySettingsSheet(
+    preferences: ReaderPreferences,
+    availability: TranslatorAvailability,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onSelectViewMode: (LibraryViewMode) -> Unit,
+    onToggleDarkMode: () -> Unit,
+    onOpenTranslatorSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val s = LocalFolioStrings.current
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = s.settingsTitle,
+                style = MaterialTheme.typography.titleLarge
+            )
+
+            // Language selector (ES / EN)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = s.languageLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        val isSelected = lang == preferences.appLanguage
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("language_option_${lang.id}")
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable { onSelectLanguage(lang) },
+                            shape = MaterialTheme.shapes.small,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Text(
+                                    text = lang.label,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Library layout selector (List / Grid)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = s.libraryLayoutLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(
+                        LibraryViewMode.LIST to (s.viewList to Icons.Outlined.ViewAgenda),
+                        LibraryViewMode.GRID to (s.viewGrid to Icons.Outlined.GridView)
+                    ).forEach { (mode, meta) ->
+                        val (label, icon) = meta
+                        val isSelected = mode == preferences.libraryViewMode
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("layout_option_${mode.id}")
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable { onSelectViewMode(mode) },
+                            shape = MaterialTheme.shapes.small,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Dark mode switch
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(s.darkModeMatteTitle, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        s.darkModeMatteSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = preferences.isDarkMode,
+                    onCheckedChange = { onToggleDarkMode() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primary
+                    )
+                )
+            }
+
+            // Translator shortcut row
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(onClick = onOpenTranslatorSettings),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(s.translatorDefaultLabel, style = MaterialTheme.typography.titleSmall)
+                        val installedSummary = buildList {
+                            if (availability.deeplInstalled) add("DeepL")
+                            if (availability.googleInstalled) add("Google")
+                        }.joinToString(" · ").ifBlank { s.notInstalledApps }
+                        Text(
+                            text = "${s.translatorPrefLabel(preferences.translatorPreference)} ($installedSummary)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.Translate,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun TranslatorSettingsSheet(
     currentPreference: TranslatorPreference,
     availability: TranslatorAvailability,
     onSelectPreference: (TranslatorPreference) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = LocalFolioStrings.current
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -116,18 +336,18 @@ fun TranslatorSettingsSheet(
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
-                    text = "Traductor al seleccionar",
+                    text = s.translatorTitle,
                     style = MaterialTheme.typography.titleLarge
                 )
             }
 
             Text(
-                text = "Elige cómo abrir DeepL o Google Traductor cuando selecciones una palabra o una frase entera.",
+                text = s.translatorSubtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // Installed apps status card
+            // Installed apps status card (non-overlapping layout)
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -137,16 +357,20 @@ fun TranslatorSettingsSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     TranslatorStatusRow(
                         name = "DeepL",
-                        installed = availability.deeplInstalled
+                        installed = availability.deeplInstalled,
+                        installedLabel = s.installedStatus,
+                        notDetectedLabel = s.notDetectedStatus
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     TranslatorStatusRow(
-                        name = "Google Traductor",
-                        installed = availability.googleInstalled
+                        name = s.googleTranslateName,
+                        installed = availability.googleInstalled,
+                        installedLabel = s.installedStatus,
+                        notDetectedLabel = s.notDetectedStatus
                     )
                 }
             }
@@ -182,12 +406,12 @@ fun TranslatorSettingsSheet(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = pref.label,
+                                text = s.translatorPrefLabel(pref),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = pref.description,
+                                text = s.translatorPrefDesc(pref),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -200,22 +424,45 @@ fun TranslatorSettingsSheet(
 }
 
 @Composable
-private fun TranslatorStatusRow(name: String, installed: Boolean) {
+private fun TranslatorStatusRow(
+    name: String,
+    installed: Boolean,
+    installedLabel: String,
+    notDetectedLabel: String
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
             text = name,
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
-        Text(
-            text = if (installed) "Instalado en el teléfono" else "No detectado",
-            style = MaterialTheme.typography.labelMedium,
-            color = if (installed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (installed) {
+                Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = if (installed) installedLabel else notDetectedLabel,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false,
+                color = if (installed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -230,6 +477,12 @@ fun TranslatorNotInstalledDialog(
     onOpenPlayStore: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = LocalFolioStrings.current
+    val targetName = if (target == TranslatorTarget.GOOGLE_TRANSLATE) s.googleTranslateName else target.displayName
+    val otherName = otherInstalledTarget?.let {
+        if (it == TranslatorTarget.GOOGLE_TRANSLATE) s.googleTranslateName else it.displayName
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -237,17 +490,17 @@ fun TranslatorNotInstalledDialog(
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = {
             Text(
-                text = "${target.displayName} no está instalado",
+                text = s.translatorNotInstalledTitle(targetName),
                 style = MaterialTheme.typography.titleLarge
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "No encontramos ${target.displayName} en este dispositivo para traducir: «${selectedText.take(80)}».",
+                    text = s.translatorNotInstalledBody(targetName, selectedText.take(80)),
                     style = MaterialTheme.typography.bodyMedium
                 )
-                if (otherInstalledTarget != null) {
+                if (otherInstalledTarget != null && otherName != null) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -268,7 +521,7 @@ fun TranslatorNotInstalledDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Usar ${otherInstalledTarget.displayName}",
+                                text = s.useOtherApp(otherName),
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
@@ -294,7 +547,7 @@ fun TranslatorNotInstalledDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Traducir en ${target.displayName} Web",
+                            text = s.openWebTranslator(targetName),
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -319,7 +572,7 @@ fun TranslatorNotInstalledDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Elegir otra app del teléfono",
+                            text = s.chooseAnotherApp,
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -334,12 +587,12 @@ fun TranslatorNotInstalledDialog(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Play Store")
+                Text(s.playStore)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cerrar")
+                Text(s.close)
             }
         }
     )

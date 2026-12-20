@@ -10,6 +10,7 @@ import com.example.data.local.FolioDatabase
 import com.example.data.local.FolioRepository
 import com.example.data.local.PreferencesRepository
 import com.example.data.model.AnnotationEntity
+import com.example.data.model.AppLanguage
 import com.example.data.model.BookEntity
 import com.example.data.model.DocumentFormat
 import com.example.data.model.ReaderPreferences
@@ -423,6 +424,12 @@ class ReaderViewModel(
     fun setTranslatorPreference(pref: TranslatorPreference) {
         viewModelScope.launch {
             preferencesRepository.setTranslatorPreference(pref)
+        }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            preferencesRepository.setAppLanguage(language)
         }
     }
 
