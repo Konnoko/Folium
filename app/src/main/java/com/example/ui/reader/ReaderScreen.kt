@@ -1,0 +1,806 @@
+package com.example.ui.reader
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Article
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.model.DocumentFormat
+import com.example.reader.EpubBlockType
+import com.example.reader.SelectionGranularity
+import com.example.reader.TranslatorLaunchResult
+import com.example.reader.TranslatorLauncher
+import com.example.reader.TranslatorTarget
+import com.example.ui.components.TranslatorNotInstalledDialog
+import com.example.ui.components.TranslatorSettingsSheet
+
+// Matte dark reading filter for PDF bitmaps: #FFFFFF -> #12110F, #000000 -> #E3DFD6
+private val MatteDarkPdfMatrix = ColorMatrix(
+    floatArrayOf(
+        -0.82f, 0f, 0f, 0f, 227f,
+        0f, -0.81f, 0f, 0f, 223f,
+        0f, 0f, -0.78f, 0f, 214f,
+        0f, 0f, 0f, 1f, 0f
+    )
+)
+
+@Composable
+fun ReaderScreen(
+    viewModel: ReaderViewModel,
+    onBack: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    var showAnnotationsSheet by remember { mutableStateOf(false) }
+    var showTocSheet by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var showTranslatorSheet by remember { mutableStateOf(false) }
+    var missingTranslatorPrompt by remember { mutableStateOf<Pair<TranslatorTarget, String>?>(null) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusMessage()
+        }
+    }
+
+    val handleTranslate: (TranslatorTarget, String) -> Unit = { target, text ->
+        when (val res = TranslatorLauncher.launchTranslator(context, text, target)) {
+            is TranslatorLaunchResult.Launched -> Unit
+            is TranslatorLaunchResult.AppNotInstalled -> {
+                missingTranslatorPrompt = res.target to text
+            }
+            is TranslatorLaunchResult.Error -> {
+                viewModel.showStatus(res.message)
+            }
+        }
+    }
+
+    val book = uiState.book
+    val isPdf = book?.documentFormat == DocumentFormat.PDF
+    val annotationsInUnit = remember(uiState.annotations, uiState.currentUnit) {
+        uiState.annotations.filter { it.unitIndex == uiState.currentUnit }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("reader_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.back),
+                            modifier = Modifier.size(22.dp),
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        Text(
+                            text = book?.title ?: "Cargando…",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        val subtitle = if (isPdf) {
+                            "PDF · Página ${uiState.currentUnit + 1} de ${uiState.totalUnits}"
+                        } else {
+                            val chTitle = uiState.epubBook?.chapters?.getOrNull(uiState.currentUnit)?.title
+                            if (!chTitle.isNullOrBlank()) chTitle
+                            else "Capítulo ${uiState.currentUnit + 1} de ${uiState.totalUnits}"
+                        }
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (isPdf) {
+                        IconButton(
+                            onClick = { viewModel.togglePdfViewMode() },
+                            modifier = Modifier.testTag("toggle_pdf_mode_button")
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.pdfViewMode == PdfViewMode.PAGE) {
+                                    Icons.Outlined.Article
+                                } else {
+                                    Icons.Outlined.PictureAsPdf
+                                },
+                                contentDescription = if (uiState.pdfViewMode == PdfViewMode.PAGE) {
+                                    stringResource(R.string.pdf_text_mode)
+                                } else {
+                                    stringResource(R.string.pdf_page_mode)
+                                },
+                                modifier = Modifier.size(21.dp),
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { viewModel.toggleDarkMode() },
+                        modifier = Modifier.testTag("reader_dark_mode_button")
+                    ) {
+                        Icon(
+                            imageVector = if (prefs.isDarkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                            contentDescription = stringResource(R.string.dark_mode),
+                            modifier = Modifier.size(21.dp),
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { showAnnotationsSheet = true },
+                        modifier = Modifier.testTag("reader_annotations_button")
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (uiState.annotations.isNotEmpty()) {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ) {
+                                        Text("${uiState.annotations.size}")
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.BookmarkBorder,
+                                contentDescription = stringResource(R.string.annotations),
+                                modifier = Modifier.size(21.dp),
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { showSettingsSheet = true },
+                        modifier = Modifier.testTag("reader_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "Ajustes",
+                            modifier = Modifier.size(21.dp),
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+        },
+        bottomBar = {
+            val activeSelection = uiState.activeSelection
+            if (activeSelection != null) {
+                SelectionActionDock(
+                    selection = activeSelection,
+                    translatorPreference = prefs.translatorPreference,
+                    onGranularityChange = viewModel::setSelectionGranularity,
+                    onExpandLeft = viewModel::expandSelectionLeft,
+                    onExpandRight = viewModel::expandSelectionRight,
+                    onTranslate = { target ->
+                        handleTranslate(target, activeSelection.selectedText)
+                    },
+                    onAnnotate = viewModel::openAnnotationEditorForSelection,
+                    onCopy = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Folio", activeSelection.selectedText))
+                        viewModel.showStatus("Texto copiado al portapapeles")
+                    },
+                    onDismiss = viewModel::clearSelection
+                )
+            } else {
+                ReaderBottomNavigator(
+                    currentUnit = uiState.currentUnit,
+                    totalUnits = uiState.totalUnits,
+                    unitLabel = if (isPdf) "Pág. ${uiState.currentUnit + 1} / ${uiState.totalUnits}"
+                    else "Cap. ${uiState.currentUnit + 1} / ${uiState.totalUnits}",
+                    onPrev = viewModel::previousUnit,
+                    onNext = viewModel::nextUnit,
+                    onOpenToc = { showTocSheet = true }
+                )
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            when {
+                uiState.isLoading -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                uiState.errorMessage != null -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = uiState.errorMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+                isPdf -> {
+                    if (uiState.pdfViewMode == PdfViewMode.PAGE) {
+                        PdfPageViewer(
+                            uiState = uiState,
+                            applyDarkFilter = prefs.isDarkMode && prefs.pdfDarkFilter,
+                            onSwitchToTextSelection = { viewModel.setPdfViewMode(PdfViewMode.TEXT) }
+                        )
+                    } else {
+                        PdfTextReflowViewer(
+                            paragraphs = uiState.pdfPageParagraphs,
+                            fontSizeSp = prefs.fontSizeSp,
+                            lineHeightMultiplier = prefs.lineHeightMultiplier,
+                            isDarkMode = prefs.isDarkMode,
+                            annotationsInUnit = annotationsInUnit,
+                            activeSelection = uiState.activeSelection,
+                            onTapWord = { blockIdx, text, offset ->
+                                viewModel.selectAtOffset(blockIdx, text, offset, SelectionGranularity.WORD)
+                            },
+                            onDoubleTapSentence = { blockIdx, text, offset ->
+                                viewModel.selectAtOffset(blockIdx, text, offset, SelectionGranularity.SENTENCE)
+                            },
+                            onBackToPageMode = { viewModel.setPdfViewMode(PdfViewMode.PAGE) }
+                        )
+                    }
+                }
+                else -> {
+                    val chapter = uiState.epubBook?.chapters?.getOrNull(uiState.currentUnit)
+                    if (chapter != null) {
+                        val listState = rememberLazyListState()
+                        LaunchedEffect(uiState.currentUnit) {
+                            listState.scrollToItem(0)
+                        }
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .widthIn(max = 680.dp)
+                                    .fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = 24.dp,
+                                    end = 24.dp,
+                                    top = 24.dp,
+                                    bottom = 48.dp
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                item(key = "hint_banner") {
+                                    Text(
+                                        text = "Toca una palabra · Doble toque para frase entera",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                itemsIndexed(
+                                    items = chapter.blocks,
+                                    key = { idx, _ -> "${uiState.currentUnit}_$idx" }
+                                ) { idx, block ->
+                                    SelectableReaderParagraph(
+                                        blockIndex = idx,
+                                        text = block.text,
+                                        blockType = block.type,
+                                        fontSizeSp = prefs.fontSizeSp,
+                                        lineHeightMultiplier = prefs.lineHeightMultiplier,
+                                        isDarkMode = prefs.isDarkMode,
+                                        annotationsInUnit = annotationsInUnit,
+                                        activeSelection = uiState.activeSelection,
+                                        onTapWord = { offset ->
+                                            viewModel.selectAtOffset(idx, block.text, offset, SelectionGranularity.WORD)
+                                        },
+                                        onDoubleTapSentence = { offset ->
+                                            viewModel.selectAtOffset(idx, block.text, offset, SelectionGranularity.SENTENCE)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Annotation Editor Sheet
+    if (uiState.showAnnotationEditor) {
+        AnnotationEditorSheet(
+            initialQuote = uiState.draftAnnotationText,
+            existingAnnotation = uiState.editingAnnotation,
+            onSave = viewModel::saveAnnotation,
+            onDelete = viewModel::deleteAnnotation,
+            onDismiss = viewModel::closeAnnotationEditor
+        )
+    }
+
+    // Annotations List Sheet
+    if (showAnnotationsSheet) {
+        AnnotationsListSheet(
+            annotations = uiState.annotations,
+            onJumpToAnnotation = { ann ->
+                showAnnotationsSheet = false
+                viewModel.goToUnit(ann.unitIndex)
+                if (isPdf) viewModel.setPdfViewMode(PdfViewMode.TEXT)
+            },
+            onEditAnnotation = { ann ->
+                showAnnotationsSheet = false
+                viewModel.openEditAnnotation(ann)
+            },
+            onDeleteAnnotation = viewModel::deleteAnnotation,
+            onExportAnnotations = {
+                val exported = buildString {
+                    appendLine("# ${book?.title ?: "Anotaciones"}")
+                    appendLine()
+                    uiState.annotations.forEach { ann ->
+                        appendLine("- [${ann.unitLabel}] \"${ann.selectedText}\"")
+                        if (ann.note.isNotBlank()) appendLine("  Nota: ${ann.note}")
+                    }
+                }
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, exported)
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "Exportar anotaciones"))
+            },
+            onAddPageNote = {
+                showAnnotationsSheet = false
+                viewModel.openNewPageNoteEditor()
+            },
+            onDismiss = { showAnnotationsSheet = false }
+        )
+    }
+
+    // TOC Sheet
+    if (showTocSheet) {
+        val tocItems = if (isPdf) {
+            (1..uiState.totalUnits).map { "Página $it" }
+        } else {
+            uiState.epubBook?.chapters?.mapIndexed { index, ch ->
+                ch.title.ifBlank { "Capítulo ${index + 1}" }
+            }.orEmpty()
+        }
+        TocSheet(
+            title = if (isPdf) "Ir a página" else stringResource(R.string.toc_title),
+            items = tocItems,
+            currentIndex = uiState.currentUnit,
+            onSelectIndex = viewModel::goToUnit,
+            onDismiss = { showTocSheet = false }
+        )
+    }
+
+    // Reader Settings Sheet
+    if (showSettingsSheet) {
+        val availability = remember(showSettingsSheet) { TranslatorLauncher.checkAvailability(context) }
+        ReaderSettingsSheet(
+            preferences = prefs,
+            isPdf = isPdf,
+            availability = availability,
+            onToggleDarkMode = viewModel::toggleDarkMode,
+            onTogglePdfDarkFilter = viewModel::setPdfDarkFilter,
+            onAdjustFontSize = viewModel::adjustFontSize,
+            onSetLineHeight = viewModel::setLineHeight,
+            onOpenTranslatorPicker = {
+                showSettingsSheet = false
+                showTranslatorSheet = true
+            },
+            onDismiss = { showSettingsSheet = false }
+        )
+    }
+
+    // Translator Settings Sheet
+    if (showTranslatorSheet) {
+        val availability = remember(showTranslatorSheet) { TranslatorLauncher.checkAvailability(context) }
+        TranslatorSettingsSheet(
+            currentPreference = prefs.translatorPreference,
+            availability = availability,
+            onSelectPreference = {
+                viewModel.setTranslatorPreference(it)
+                showTranslatorSheet = false
+            },
+            onDismiss = { showTranslatorSheet = false }
+        )
+    }
+
+    // Missing translator fallback dialog
+    missingTranslatorPrompt?.let { (target, text) ->
+        val availability = remember(missingTranslatorPrompt) { TranslatorLauncher.checkAvailability(context) }
+        val otherInstalled = when (target) {
+            TranslatorTarget.DEEPL -> if (availability.googleInstalled) TranslatorTarget.GOOGLE_TRANSLATE else null
+            TranslatorTarget.GOOGLE_TRANSLATE -> if (availability.deeplInstalled) TranslatorTarget.DEEPL else null
+        }
+        TranslatorNotInstalledDialog(
+            target = target,
+            selectedText = text,
+            otherInstalledTarget = otherInstalled,
+            onUseOtherApp = { alt ->
+                missingTranslatorPrompt = null
+                handleTranslate(alt, text)
+            },
+            onOpenSystemChooser = {
+                missingTranslatorPrompt = null
+                TranslatorLauncher.launchSystemTextChooser(context, text)
+            },
+            onOpenWeb = {
+                missingTranslatorPrompt = null
+                TranslatorLauncher.openWebTranslator(context, text, target)
+            },
+            onOpenPlayStore = {
+                missingTranslatorPrompt = null
+                TranslatorLauncher.openInPlayStore(context, target)
+            },
+            onDismiss = { missingTranslatorPrompt = null }
+        )
+    }
+}
+
+@Composable
+private fun PdfPageViewer(
+    uiState: ReaderUiState,
+    applyDarkFilter: Boolean,
+    onSwitchToTextSelection: () -> Unit
+) {
+    var scale by remember(uiState.currentUnit) { mutableFloatStateOf(1f) }
+    var offset by remember(uiState.currentUnit) { mutableStateOf(Offset.Zero) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .background(MaterialTheme.colorScheme.background)
+            .pointerInput(uiState.currentUnit) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    val newScale = (scale * zoom).coerceIn(1f, 3.5f)
+                    scale = newScale
+                    offset = if (newScale <= 1.01f) Offset.Zero else offset + pan
+                }
+            }
+            .pointerInput(uiState.currentUnit) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        if (scale > 1.2f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2f
+                        }
+                    }
+                )
+            }
+    ) {
+        val bitmap = uiState.pdfBitmap
+        if (uiState.isPdfPageLoading && bitmap == null) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center),
+                color = MaterialTheme.colorScheme.primary
+            )
+        } else if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "Página ${uiState.currentUnit + 1}",
+                contentScale = ContentScale.Fit,
+                colorFilter = if (applyDarkFilter) ColorFilter.colorMatrix(MatteDarkPdfMatrix) else null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    }
+            )
+        }
+
+        // Crisp matte pill to jump into word/sentence selection on this PDF page
+        AnimatedVisibility(
+            visible = uiState.pdfPageParagraphs.isNotEmpty(),
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(onClick = onSwitchToTextSelection)
+                    .testTag("pdf_select_text_pill"),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.TextFields,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Seleccionar texto",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PdfTextReflowViewer(
+    paragraphs: List<String>,
+    fontSizeSp: Float,
+    lineHeightMultiplier: Float,
+    isDarkMode: Boolean,
+    annotationsInUnit: List<com.example.data.model.AnnotationEntity>,
+    activeSelection: com.example.reader.ActiveTextSelection?,
+    onTapWord: (Int, String, Int) -> Unit,
+    onDoubleTapSentence: (Int, String, Int) -> Unit,
+    onBackToPageMode: () -> Unit
+) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        if (paragraphs.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Esta página no contiene texto extraíble (posible imagen escaneada).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(onClick = onBackToPageMode),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Text(
+                        text = "Volver a vista página",
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 24.dp,
+                    end = 24.dp,
+                    top = 20.dp,
+                    bottom = 48.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item(key = "pdf_text_hint") {
+                    Text(
+                        text = "Vista texto · Toca una palabra o doble toque para frase entera",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                itemsIndexed(paragraphs) { idx, para ->
+                    SelectableReaderParagraph(
+                        blockIndex = idx,
+                        text = para,
+                        blockType = EpubBlockType.PARAGRAPH,
+                        fontSizeSp = fontSizeSp,
+                        lineHeightMultiplier = lineHeightMultiplier,
+                        isDarkMode = isDarkMode,
+                        annotationsInUnit = annotationsInUnit,
+                        activeSelection = activeSelection,
+                        onTapWord = { offset -> onTapWord(idx, para, offset) },
+                        onDoubleTapSentence = { offset -> onDoubleTapSentence(idx, para, offset) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderBottomNavigator(
+    currentUnit: Int,
+    totalUnits: Int,
+    unitLabel: String,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onOpenToc: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Column {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onPrev,
+                    enabled = currentUnit > 0,
+                    modifier = Modifier.testTag("prev_unit_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                        contentDescription = stringResource(R.string.prev_page),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(onClick = onOpenToc)
+                        .testTag("toc_button"),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FormatListBulleted,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = unitLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onNext,
+                    enabled = currentUnit < totalUnits - 1,
+                    modifier = Modifier.testTag("next_unit_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = stringResource(R.string.next_page),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,70 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Matte Light ("Papel Mate")
+val MattePaper = Color(0xFFF5F3EE)
+val MattePaperCard = Color(0xFFEAE6DC)
+val MattePaperContainer = Color(0xFFEFECE5)
+val MattePaperContainerHigh = Color(0xFFE4E0D6)
+val MatteBlackInk = Color(0xFF141414)
+val MatteCharcoal = Color(0xFF2B2B2B)
+val MatteMutedText = Color(0xFF524F49)
+val MatteLightOutline = Color(0xFFCFCAC0)
+val MatteLightDivider = Color(0xFFE0DCD2)
+val MatteLightError = Color(0xFF8B2626)
+
+// Matte Dark ("Obsidiana Mate")
+val MatteObsidian = Color(0xFF121212)
+val MatteObsidianCard = Color(0xFF1C1C1C)
+val MatteObsidianContainer = Color(0xFF171717)
+val MatteObsidianContainerHigh = Color(0xFF232323)
+val MatteIvory = Color(0xFFEAE7E0)
+val MatteStone = Color(0xFFC4C0B7)
+val MatteDarkMutedText = Color(0xFF9B978E)
+val MatteDarkOutline = Color(0xFF2E2D2A)
+val MatteDarkDivider = Color(0xFF242320)
+val MatteDarkError = Color(0xFFD66868)
+
+// Matte editorial highlight tints
+enum class HighlightTone(
+    val id: String,
+    val label: String,
+    val lightTint: Color,
+    val darkTint: Color,
+    val swatch: Color
+) {
+    GRAPHITE(
+        id = "graphite",
+        label = "Grafito",
+        lightTint = Color(0x33141414),
+        darkTint = Color(0x44EAE7E0),
+        swatch = Color(0xFF3A3A3A)
+    ),
+    SAND(
+        id = "sand",
+        label = "Arena",
+        lightTint = Color(0x55C8A96A),
+        darkTint = Color(0x44C8A96A),
+        swatch = Color(0xFFB89758)
+    ),
+    SAGE(
+        id = "sage",
+        label = "Salvia",
+        lightTint = Color(0x4D7B917E),
+        darkTint = Color(0x447B917E),
+        swatch = Color(0xFF6B806E)
+    ),
+    CLAY(
+        id = "clay",
+        label = "Arcilla",
+        lightTint = Color(0x4AB37062),
+        darkTint = Color(0x44B37062),
+        swatch = Color(0xFFA05F52)
+    );
+
+    companion object {
+        fun fromId(id: String): HighlightTone =
+            entries.firstOrNull { it.id == id } ?: SAND
+    }
+}

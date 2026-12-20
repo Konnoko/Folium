@@ -1,0 +1,432 @@
+package com.example.ui.reader
+
+import android.app.Application
+import android.graphics.Bitmap
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.FolioDatabase
+import com.example.data.local.FolioRepository
+import com.example.data.local.PreferencesRepository
+import com.example.data.model.AnnotationEntity
+import com.example.data.model.BookEntity
+import com.example.data.model.DocumentFormat
+import com.example.data.model.ReaderPreferences
+import com.example.data.model.TranslatorPreference
+import com.example.reader.ActiveTextSelection
+import com.example.reader.EpubBook
+import com.example.reader.EpubEngine
+import com.example.reader.PdfEngine
+import com.example.reader.SelectionGranularity
+import com.example.reader.TextSelectionHelper
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.io.File
+
+enum class PdfViewMode {
+    PAGE,
+    TEXT
+}
+
+data class ReaderUiState(
+    val book: BookEntity? = null,
+    val annotations: List<AnnotationEntity> = emptyList(),
+    val currentUnit: Int = 0,
+    val totalUnits: Int = 1,
+    val isLoading: Boolean = true,
+    val errorMessage: String? = null,
+    // EPUB state
+    val epubBook: EpubBook? = null,
+    // PDF state
+    val pdfViewMode: PdfViewMode = PdfViewMode.PAGE,
+    val pdfBitmap: Bitmap? = null,
+    val pdfPageParagraphs: List<String> = emptyList(),
+    val isPdfPageLoading: Boolean = false,
+    // Selection state
+    val activeSelection: ActiveTextSelection? = null,
+    val editingAnnotation: AnnotationEntity? = null,
+    val showAnnotationEditor: Boolean = false,
+    val draftAnnotationText: String = "",
+    val statusMessage: String? = null
+)
+
+class ReaderViewModel(
+    application: Application,
+    private val bookId: Long,
+    private val repository: FolioRepository,
+    private val preferencesRepository: PreferencesRepository
+) : AndroidViewModel(application) {
+
+    private val _state = MutableStateFlow(ReaderUiState())
+    val uiState: StateFlow<ReaderUiState> = _state.asStateFlow()
+
+    val preferences: StateFlow<ReaderPreferences> = preferencesRepository.preferences
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ReaderPreferences())
+
+    private var documentLoaded = false
+    private var pageRenderJob: Job? = null
+    private val pdfTextCache = mutableMapOf<Int, List<String>>()
+
+    init {
+        viewModelScope.launch {
+            combine(
+                repository.observeBook(bookId),
+                repository.observeAnnotationsForBook(bookId)
+            ) { book, annotations -> book to annotations }
+                .collect { (book, annotations) ->
+                    if (book == null) {
+                        _state.value = _state.value.copy(
+                            isLoading = false,
+                            errorMessage = "No se encontró el documento."
+                        )
+                        return@collect
+                    }
+
+                    _state.value = _state.value.copy(
+                        book = book,
+                        annotations = annotations
+                    )
+
+                    if (!documentLoaded) {
+                        documentLoaded = true
+                        loadDocumentContent(book)
+                    }
+                }
+        }
+    }
+
+    private fun loadDocumentContent(book: BookEntity) {
+        viewModelScope.launch {
+            val file = File(book.localPath)
+            if (!file.exists()) {
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    errorMessage = "El archivo local ya no existe."
+                )
+                return@launch
+            }
+
+            when (book.documentFormat) {
+                DocumentFormat.EPUB -> {
+                    runCatching { EpubEngine.loadBook(file) }
+                        .onSuccess { epub ->
+                            val total = epub.chapters.size.coerceAtLeast(1)
+                            val safeIndex = book.currentUnit.coerceIn(0, total - 1)
+                            if (total != book.totalUnits) {
+                                repository.updateBookTotalUnits(book.id, total)
+                            }
+                            _state.value = _state.value.copy(
+                                isLoading = false,
+                                epubBook = epub,
+                                currentUnit = safeIndex,
+                                totalUnits = total,
+                                errorMessage = null
+                            )
+                            repository.updateBookProgress(book.id, safeIndex)
+                        }
+                        .onFailure { err ->
+                            _state.value = _state.value.copy(
+                                isLoading = false,
+                                errorMessage = "Error al leer el EPUB: ${err.message}"
+                            )
+                        }
+                }
+                DocumentFormat.PDF -> {
+                    runCatching { PdfEngine.extractMetadata(getApplication(), file) }
+                        .onSuccess { meta ->
+                            val total = meta.pageCount.coerceAtLeast(1)
+                            val safePage = book.currentUnit.coerceIn(0, total - 1)
+                            if (total != book.totalUnits) {
+                                repository.updateBookTotalUnits(book.id, total)
+                            }
+                            _state.value = _state.value.copy(
+                                isLoading = false,
+                                currentUnit = safePage,
+                                totalUnits = total,
+                                errorMessage = null
+                            )
+                            loadPdfPage(file, safePage)
+                            repository.updateBookProgress(book.id, safePage)
+                        }
+                        .onFailure { err ->
+                            _state.value = _state.value.copy(
+                                isLoading = false,
+                                errorMessage = "Error al abrir el PDF: ${err.message}"
+                            )
+                        }
+                }
+            }
+        }
+    }
+
+    private fun loadPdfPage(file: File, pageIndex: Int) {
+        pageRenderJob?.cancel()
+        pageRenderJob = viewModelScope.launch {
+            _state.value = _state.value.copy(isPdfPageLoading = true, activeSelection = null)
+            val bitmap = PdfEngine.renderPageBitmap(file, pageIndex)
+            val cachedText = pdfTextCache[pageIndex] ?: PdfEngine.extractPageText(
+                getApplication(),
+                file,
+                pageIndex
+            ).also { pdfTextCache[pageIndex] = it }
+
+            _state.value = _state.value.copy(
+                pdfBitmap = bitmap,
+                pdfPageParagraphs = cachedText,
+                isPdfPageLoading = false
+            )
+        }
+    }
+
+    fun goToUnit(unitIndex: Int) {
+        val current = _state.value
+        val book = current.book ?: return
+        val clamped = unitIndex.coerceIn(0, (current.totalUnits - 1).coerceAtLeast(0))
+        _state.value = current.copy(
+            currentUnit = clamped,
+            activeSelection = null
+        )
+        viewModelScope.launch {
+            repository.updateBookProgress(book.id, clamped)
+        }
+        if (book.documentFormat == DocumentFormat.PDF) {
+            loadPdfPage(File(book.localPath), clamped)
+        }
+    }
+
+    fun nextUnit() = goToUnit(_state.value.currentUnit + 1)
+
+    fun previousUnit() = goToUnit(_state.value.currentUnit - 1)
+
+    fun togglePdfViewMode() {
+        val next = if (_state.value.pdfViewMode == PdfViewMode.PAGE) PdfViewMode.TEXT else PdfViewMode.PAGE
+        _state.value = _state.value.copy(pdfViewMode = next, activeSelection = null)
+    }
+
+    fun setPdfViewMode(mode: PdfViewMode) {
+        _state.value = _state.value.copy(pdfViewMode = mode, activeSelection = null)
+    }
+
+    fun selectAtOffset(
+        blockIndex: Int,
+        blockText: String,
+        offset: Int,
+        granularity: SelectionGranularity
+    ) {
+        val range = when (granularity) {
+            SelectionGranularity.WORD -> TextSelectionHelper.extractWordRange(blockText, offset)
+            SelectionGranularity.SENTENCE -> TextSelectionHelper.extractSentenceRange(blockText, offset)
+            SelectionGranularity.CUSTOM -> TextSelectionHelper.extractWordRange(blockText, offset)
+        } ?: return
+
+        _state.value = _state.value.copy(
+            activeSelection = ActiveTextSelection(
+                blockIndex = blockIndex,
+                fullBlockText = blockText,
+                range = range,
+                granularity = granularity
+            )
+        )
+    }
+
+    fun setSelectionGranularity(granularity: SelectionGranularity) {
+        val currentSel = _state.value.activeSelection ?: return
+        val midOffset = (currentSel.range.first + currentSel.range.last) / 2
+        val newRange = when (granularity) {
+            SelectionGranularity.WORD ->
+                TextSelectionHelper.extractWordRange(currentSel.fullBlockText, midOffset)
+            SelectionGranularity.SENTENCE ->
+                TextSelectionHelper.extractSentenceRange(currentSel.fullBlockText, midOffset)
+            SelectionGranularity.CUSTOM -> currentSel.range
+        } ?: currentSel.range
+
+        _state.value = _state.value.copy(
+            activeSelection = currentSel.copy(
+                range = newRange,
+                granularity = granularity
+            )
+        )
+    }
+
+    fun expandSelectionLeft() {
+        val sel = _state.value.activeSelection ?: return
+        val newRange = TextSelectionHelper.expandByOneWordLeft(sel.fullBlockText, sel.range)
+        _state.value = _state.value.copy(
+            activeSelection = sel.copy(range = newRange, granularity = SelectionGranularity.CUSTOM)
+        )
+    }
+
+    fun expandSelectionRight() {
+        val sel = _state.value.activeSelection ?: return
+        val newRange = TextSelectionHelper.expandByOneWordRight(sel.fullBlockText, sel.range)
+        _state.value = _state.value.copy(
+            activeSelection = sel.copy(range = newRange, granularity = SelectionGranularity.CUSTOM)
+        )
+    }
+
+    fun selectExternalText(rawText: String) {
+        val clean = rawText.trim()
+        if (clean.isBlank()) return
+        _state.value = _state.value.copy(
+            activeSelection = ActiveTextSelection(
+                blockIndex = -1,
+                fullBlockText = clean,
+                range = 0..clean.lastIndex,
+                granularity = SelectionGranularity.CUSTOM
+            )
+        )
+    }
+
+    fun clearSelection() {
+        _state.value = _state.value.copy(activeSelection = null)
+    }
+
+    fun openAnnotationEditorForSelection() {
+        val selected = _state.value.activeSelection?.selectedText.orEmpty().trim()
+        _state.value = _state.value.copy(
+            editingAnnotation = null,
+            draftAnnotationText = selected,
+            showAnnotationEditor = true
+        )
+    }
+
+    fun openNewPageNoteEditor() {
+        val unitLabel = currentUnitLabel()
+        _state.value = _state.value.copy(
+            editingAnnotation = null,
+            draftAnnotationText = "Nota de $unitLabel",
+            showAnnotationEditor = true
+        )
+    }
+
+    fun openEditAnnotation(annotation: AnnotationEntity) {
+        _state.value = _state.value.copy(
+            editingAnnotation = annotation,
+            draftAnnotationText = annotation.selectedText,
+            showAnnotationEditor = true
+        )
+    }
+
+    fun closeAnnotationEditor() {
+        _state.value = _state.value.copy(
+            showAnnotationEditor = false,
+            editingAnnotation = null
+        )
+    }
+
+    fun saveAnnotation(selectedText: String, note: String, toneId: String) {
+        val current = _state.value
+        val book = current.book ?: return
+        viewModelScope.launch {
+            val editing = current.editingAnnotation
+            if (editing != null) {
+                repository.updateAnnotation(
+                    editing.copy(
+                        selectedText = selectedText.trim(),
+                        note = note.trim(),
+                        toneId = toneId
+                    )
+                )
+            } else {
+                repository.addAnnotation(
+                    bookId = book.id,
+                    unitIndex = current.currentUnit,
+                    unitLabel = currentUnitLabel(),
+                    selectedText = selectedText,
+                    note = note,
+                    toneId = toneId
+                )
+            }
+            _state.value = _state.value.copy(
+                showAnnotationEditor = false,
+                editingAnnotation = null,
+                activeSelection = null,
+                statusMessage = "Anotación guardada"
+            )
+        }
+    }
+
+    fun deleteAnnotation(annotationId: Long) {
+        viewModelScope.launch {
+            repository.deleteAnnotation(annotationId)
+            _state.value = _state.value.copy(
+                showAnnotationEditor = false,
+                editingAnnotation = null,
+                statusMessage = "Anotación eliminada"
+            )
+        }
+    }
+
+    fun currentUnitLabel(): String {
+        val state = _state.value
+        val book = state.book ?: return ""
+        return if (book.documentFormat == DocumentFormat.PDF) {
+            "Pág. ${state.currentUnit + 1}"
+        } else {
+            val chapterTitle = state.epubBook?.chapters?.getOrNull(state.currentUnit)?.title
+            if (!chapterTitle.isNullOrBlank()) {
+                "Cap. ${state.currentUnit + 1}"
+            } else {
+                "Cap. ${state.currentUnit + 1}"
+            }
+        }
+    }
+
+    fun toggleDarkMode() {
+        viewModelScope.launch {
+            preferencesRepository.setDarkMode(!preferences.value.isDarkMode)
+        }
+    }
+
+    fun setPdfDarkFilter(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPdfDarkFilter(enabled)
+        }
+    }
+
+    fun adjustFontSize(deltaSp: Float) {
+        viewModelScope.launch {
+            preferencesRepository.setFontSize(preferences.value.fontSizeSp + deltaSp)
+        }
+    }
+
+    fun setLineHeight(multiplier: Float) {
+        viewModelScope.launch {
+            preferencesRepository.setLineHeightMultiplier(multiplier)
+        }
+    }
+
+    fun setTranslatorPreference(pref: TranslatorPreference) {
+        viewModelScope.launch {
+            preferencesRepository.setTranslatorPreference(pref)
+        }
+    }
+
+    fun showStatus(message: String) {
+        _state.value = _state.value.copy(statusMessage = message)
+    }
+
+    fun clearStatusMessage() {
+        _state.value = _state.value.copy(statusMessage = null)
+    }
+
+    class Factory(
+        private val application: Application,
+        private val bookId: Long
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            val db = FolioDatabase.getInstance(application)
+            val prefs = PreferencesRepository(application)
+            val repo = FolioRepository(application, db.folioDao(), prefs)
+            return ReaderViewModel(application, bookId, repo, prefs) as T
+        }
+    }
+}

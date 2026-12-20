@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">Folio</string>
+    <string name="library_title">Folio</string>
+    <string name="library_subtitle">Lectura mate sin distracciones</string>
+    <string name="import_document">Importar</string>
+    <string name="filter_all">Todos</string>
+    <string name="filter_pdf">PDF</string>
+    <string name="filter_epub">EPUB</string>
+    <string name="filter_annotated">Con notas</string>
+    <string name="empty_library_title">Tu biblioteca está vacía</string>
+    <string name="empty_library_body">Importa un archivo PDF o EPUB para leer en modo oscuro, subrayar pasajes y traducir con DeepL o Google Traductor.</string>
+    <string name="dark_mode">Modo oscuro</string>
+    <string name="light_mode">Modo claro</string>
+    <string name="annotations">Anotaciones</string>
+    <string name="translator_settings">Traductor</string>
+    <string name="back">Volver</string>
+    <string name="close">Cerrar</string>
+    <string name="save">Guardar</string>
+    <string name="delete">Eliminar</string>
+    <string name="copy">Copiar</string>
+    <string name="annotate">Anotar</string>
+    <string name="translate_deepl">DeepL</string>
+    <string name="translate_google">Google Traductor</string>
+    <string name="select_word">Palabra</string>
+    <string name="select_sentence">Frase entera</string>
+    <string name="toc_title">Índice</string>
+    <string name="prev_page">Página anterior</string>
+    <string name="next_page">Página siguiente</string>
+    <string name="pdf_page_mode">Vista página</string>
+    <string name="pdf_text_mode">Vista texto</string>
+</resources>

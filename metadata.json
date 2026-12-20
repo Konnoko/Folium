@@ -1,0 +1,6 @@
+{
+  "name": "Folio",
+  "description": "Minimalist matte PDF & EPUB reader with dark mode, annotations, and instant DeepL & Google Translate integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

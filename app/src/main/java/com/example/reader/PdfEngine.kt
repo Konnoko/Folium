@@ -1,0 +1,114 @@
+package com.example.reader
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class PdfMetadata(
+    val title: String,
+    val author: String,
+    val pageCount: Int
+)
+
+object PdfEngine {
+
+    @Volatile
+    private var pdfBoxInitialized = false
+
+    fun ensureInitialized(context: Context) {
+        if (!pdfBoxInitialized) {
+            synchronized(this) {
+                if (!pdfBoxInitialized) {
+                    PDFBoxResourceLoader.init(context.applicationContext)
+                    pdfBoxInitialized = true
+                }
+            }
+        }
+    }
+
+    suspend fun extractMetadata(context: Context, file: File): PdfMetadata = withContext(Dispatchers.IO) {
+        ensureInitialized(context)
+        var pageCount = 1
+        runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    pageCount = renderer.pageCount.coerceAtLeast(1)
+                }
+            }
+        }
+
+        var title = file.nameWithoutExtension
+        var author = "Documento PDF"
+        runCatching {
+            PDDocument.load(file).use { doc ->
+                val info = doc.documentInformation
+                if (!info?.title.isNullOrBlank()) title = info.title.trim()
+                if (!info?.author.isNullOrBlank()) author = info.author.trim()
+                if (doc.numberOfPages > 0) pageCount = doc.numberOfPages
+            }
+        }
+        PdfMetadata(title = title, author = author, pageCount = pageCount)
+    }
+
+    suspend fun renderPageBitmap(
+        file: File,
+        pageIndex: Int,
+        targetWidthPx: Int = 1440
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    if (renderer.pageCount == 0) return@use null
+                    val safeIndex = pageIndex.coerceIn(0, renderer.pageCount - 1)
+                    renderer.openPage(safeIndex).use { page ->
+                        val aspect = page.height.toFloat() / page.width.toFloat().coerceAtLeast(1f)
+                        val width = targetWidthPx.coerceIn(720, 2048)
+                        val height = (width * aspect).toInt().coerceAtLeast(1)
+                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(bitmap)
+                        canvas.drawColor(Color.WHITE)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmap
+                    }
+                }
+            }
+        }.getOrNull()
+    }
+
+    suspend fun extractPageText(
+        context: Context,
+        file: File,
+        pageIndex: Int
+    ): List<String> = withContext(Dispatchers.IO) {
+        ensureInitialized(context)
+        runCatching {
+            PDDocument.load(file).use { doc ->
+                val total = doc.numberOfPages
+                if (total <= 0) return@use emptyList()
+                val oneBased = (pageIndex + 1).coerceIn(1, total)
+                val stripper = PDFTextStripper().apply {
+                    startPage = oneBased
+                    endPage = oneBased
+                    sortByPosition = true
+                }
+                val raw = stripper.getText(doc) ?: ""
+                raw.split(Regex("\\r?\\n\\s*\\r?\\n"))
+                    .map { block ->
+                        block.replace(Regex("-\\r?\\n"), "")
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                    }
+                    .filter { it.isNotBlank() }
+            }
+        }.getOrElse { emptyList() }
+    }
+}
