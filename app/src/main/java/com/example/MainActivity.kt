@@ -31,6 +31,11 @@ class MainActivity : ComponentActivity() {
 
         val incomingUri = if (intent?.action == Intent.ACTION_VIEW) intent.data else null
 
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        )
+
         setContent {
             val application = LocalContext.current.applicationContext as Application
             val libraryViewModel: LibraryViewModel = viewModel(

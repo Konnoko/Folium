@@ -22,15 +22,21 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -147,13 +153,20 @@ fun ReaderScreen(
         uiState.annotations.filter { it.unitIndex == uiState.currentUnit }
     }
 
+    val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = safeInsets.only(WindowInsetsSides.Horizontal),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .windowInsetsPadding(safeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -353,6 +366,9 @@ fun ReaderScreen(
                             onDoubleTapSentence = { blockIdx, text, offset ->
                                 viewModel.selectAtOffset(blockIdx, text, offset, SelectionGranularity.SENTENCE)
                             },
+                            onUpdateRange = { blockIdx, text, newRange ->
+                                viewModel.updateSelectionRange(blockIdx, text, newRange)
+                            },
                             onBackToPageMode = { viewModel.setPdfViewMode(PdfViewMode.PAGE) }
                         )
                     }
@@ -383,7 +399,7 @@ fun ReaderScreen(
                             ) {
                                 item(key = "hint_banner") {
                                     Text(
-                                        text = "Toca una palabra · Doble toque para frase entera",
+                                        text = "Toca una palabra · Doble toque frase · Arrastra los agarradores",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -406,6 +422,9 @@ fun ReaderScreen(
                                         },
                                         onDoubleTapSentence = { offset ->
                                             viewModel.selectAtOffset(idx, block.text, offset, SelectionGranularity.SENTENCE)
+                                        },
+                                        onUpdateRange = { newRange ->
+                                            viewModel.updateSelectionRange(idx, block.text, newRange)
                                         }
                                     )
                                 }
@@ -655,6 +674,7 @@ private fun PdfTextReflowViewer(
     activeSelection: com.example.reader.ActiveTextSelection?,
     onTapWord: (Int, String, Int) -> Unit,
     onDoubleTapSentence: (Int, String, Int) -> Unit,
+    onUpdateRange: (Int, String, IntRange) -> Unit,
     onBackToPageMode: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -702,7 +722,7 @@ private fun PdfTextReflowViewer(
             ) {
                 item(key = "pdf_text_hint") {
                     Text(
-                        text = "Vista texto · Toca una palabra o doble toque para frase entera",
+                        text = "Vista texto · Toca una palabra · Arrastra los agarradores",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -718,7 +738,8 @@ private fun PdfTextReflowViewer(
                         annotationsInUnit = annotationsInUnit,
                         activeSelection = activeSelection,
                         onTapWord = { offset -> onTapWord(idx, para, offset) },
-                        onDoubleTapSentence = { offset -> onDoubleTapSentence(idx, para, offset) }
+                        onDoubleTapSentence = { offset -> onDoubleTapSentence(idx, para, offset) },
+                        onUpdateRange = { newRange -> onUpdateRange(idx, para, newRange) }
                     )
                 }
             }

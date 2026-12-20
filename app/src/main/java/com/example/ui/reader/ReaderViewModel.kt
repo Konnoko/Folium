@@ -271,6 +271,23 @@ class ReaderViewModel(
         )
     }
 
+    fun updateSelectionRange(blockIndex: Int, blockText: String, newRange: IntRange) {
+        if (blockText.isEmpty()) return
+        val start = newRange.first.coerceIn(0, blockText.lastIndex)
+        val end = newRange.last.coerceIn(start, blockText.lastIndex)
+        val clamped = start..end
+        val current = _state.value.activeSelection
+        if (current != null && current.blockIndex == blockIndex && current.range == clamped) return
+        _state.value = _state.value.copy(
+            activeSelection = ActiveTextSelection(
+                blockIndex = blockIndex,
+                fullBlockText = blockText,
+                range = clamped,
+                granularity = SelectionGranularity.CUSTOM
+            )
+        )
+    }
+
     fun selectExternalText(rawText: String) {
         val clean = rawText.trim()
         if (clean.isBlank()) return

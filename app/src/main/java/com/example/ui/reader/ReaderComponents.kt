@@ -1,8 +1,10 @@
 package com.example.ui.reader
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,12 +53,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -89,12 +102,22 @@ fun SelectableReaderParagraph(
     activeSelection: ActiveTextSelection?,
     onTapWord: (Int) -> Unit,
     onDoubleTapSentence: (Int) -> Unit,
+    onUpdateRange: (IntRange) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var layoutResult by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
 
+    val isSelectedBlock = activeSelection != null && activeSelection.blockIndex == blockIndex && text.isNotEmpty()
     val selectionBg = MaterialTheme.colorScheme.primary
     val selectionFg = MaterialTheme.colorScheme.onPrimary
+    val handleFill = MaterialTheme.colorScheme.primary
+    val handleRing = MaterialTheme.colorScheme.background
+
+    val currentSelection by rememberUpdatedState(activeSelection)
+    val currentLayout by rememberUpdatedState(layoutResult)
+    val currentOnUpdateRange by rememberUpdatedState(onUpdateRange)
 
     val annotatedText = remember(text, annotationsInUnit, activeSelection, isDarkMode) {
         buildAnnotatedString {
@@ -116,7 +139,7 @@ fun SelectableReaderParagraph(
                     }
                 }
             }
-            if (activeSelection != null && activeSelection.blockIndex == blockIndex) {
+            if (isSelectedBlock && activeSelection != null) {
                 val safeStart = activeSelection.range.first.coerceIn(0, text.length)
                 val safeEnd = (activeSelection.range.last + 1).coerceIn(safeStart, text.length)
                 if (safeEnd > safeStart) {
@@ -158,29 +181,127 @@ fun SelectableReaderParagraph(
     }
 
     val content = @Composable {
-        Text(
-            text = annotatedText,
-            style = textStyle,
-            onTextLayout = { layoutResult = it },
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .pointerInput(text) {
-                    detectTapGestures(
-                        onTap = { pos ->
-                            layoutResult?.let { layout ->
-                                val offset = layout.getOffsetForPosition(pos)
-                                onTapWord(offset)
+                .padding(bottom = if (isSelectedBlock) 28.dp else 0.dp)
+        ) {
+            Text(
+                text = annotatedText,
+                style = textStyle,
+                onTextLayout = { layoutResult = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(text) {
+                        detectTapGestures(
+                            onTap = { pos ->
+                                currentLayout?.let { layout ->
+                                    val offset = layout.getOffsetForPosition(pos)
+                                    onTapWord(offset)
+                                }
+                            },
+                            onDoubleTap = { pos ->
+                                currentLayout?.let { layout ->
+                                    val offset = layout.getOffsetForPosition(pos)
+                                    onDoubleTapSentence(offset)
+                                }
+                            },
+                            onLongPress = { pos ->
+                                currentLayout?.let { layout ->
+                                    val offset = layout.getOffsetForPosition(pos)
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onTapWord(offset)
+                                }
                             }
-                        },
-                        onDoubleTap = { pos ->
-                            layoutResult?.let { layout ->
-                                val offset = layout.getOffsetForPosition(pos)
-                                onDoubleTapSentence(offset)
-                            }
+                        )
+                    }
+            )
+
+            // Draggable matte selection handles ("agarradores")
+            val layout = layoutResult
+            if (isSelectedBlock && activeSelection != null && layout != null) {
+                val safeStart = activeSelection.range.first.coerceIn(0, text.lastIndex)
+                val safeEnd = activeSelection.range.last.coerceIn(safeStart, text.lastIndex)
+
+                val startBox = layout.getBoundingBox(safeStart)
+                val endBox = layout.getBoundingBox(safeEnd)
+                val handleTouchSizePx = with(density) { 48.dp.roundToPx() }
+                val handleHalfPx = handleTouchSizePx / 2
+                val stemHeightPx = with(density) { 10.dp.roundToPx() }
+
+                // Start handle: anchored at bottom-left of first selected character
+                DraggableSelectionHandle(
+                    isStart = true,
+                    anchorX = startBox.left,
+                    anchorY = startBox.bottom,
+                    lineHeightPx = (startBox.bottom - startBox.top).coerceAtLeast(1f),
+                    fillColor = handleFill,
+                    ringColor = handleRing,
+                    modifier = Modifier
+                        .zIndex(2f)
+                        .offset {
+                            IntOffset(
+                                x = (startBox.left - handleHalfPx).roundToInt(),
+                                y = (startBox.bottom - 4f).roundToInt()
+                            )
                         }
-                    )
-                }
-        )
+                        .testTag("selection_handle_start"),
+                    onDragTo = { paragraphPos ->
+                        val active = currentSelection ?: return@DraggableSelectionHandle
+                        val activeLayout = currentLayout ?: return@DraggableSelectionHandle
+                        val rawOffset = activeLayout.getOffsetForPosition(paragraphPos)
+                            .coerceIn(0, text.lastIndex)
+                        val fixedEnd = active.range.last.coerceIn(0, text.lastIndex)
+                        val nextRange = if (rawOffset <= fixedEnd) {
+                            rawOffset..fixedEnd
+                        } else {
+                            fixedEnd..rawOffset
+                        }
+                        if (nextRange != active.range) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            currentOnUpdateRange(nextRange)
+                        }
+                    },
+                    stemHeightPx = stemHeightPx
+                )
+
+                // End handle: anchored at bottom-right of last selected character
+                DraggableSelectionHandle(
+                    isStart = false,
+                    anchorX = endBox.right,
+                    anchorY = endBox.bottom,
+                    lineHeightPx = (endBox.bottom - endBox.top).coerceAtLeast(1f),
+                    fillColor = handleFill,
+                    ringColor = handleRing,
+                    modifier = Modifier
+                        .zIndex(2f)
+                        .offset {
+                            IntOffset(
+                                x = (endBox.right - handleHalfPx).roundToInt(),
+                                y = (endBox.bottom - 4f).roundToInt()
+                            )
+                        }
+                        .testTag("selection_handle_end"),
+                    onDragTo = { paragraphPos ->
+                        val active = currentSelection ?: return@DraggableSelectionHandle
+                        val activeLayout = currentLayout ?: return@DraggableSelectionHandle
+                        val rawOffset = activeLayout.getOffsetForPosition(paragraphPos)
+                            .coerceIn(0, text.lastIndex)
+                        val fixedStart = active.range.first.coerceIn(0, text.lastIndex)
+                        val nextRange = if (rawOffset >= fixedStart) {
+                            fixedStart..rawOffset
+                        } else {
+                            rawOffset..fixedStart
+                        }
+                        if (nextRange != active.range) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            currentOnUpdateRange(nextRange)
+                        }
+                    },
+                    stemHeightPx = stemHeightPx
+                )
+            }
+        }
     }
 
     if (blockType == EpubBlockType.QUOTE) {
@@ -203,6 +324,81 @@ fun SelectableReaderParagraph(
     } else {
         Box(modifier = modifier.fillMaxWidth()) {
             content()
+        }
+    }
+}
+
+@Composable
+private fun DraggableSelectionHandle(
+    isStart: Boolean,
+    anchorX: Float,
+    anchorY: Float,
+    lineHeightPx: Float,
+    stemHeightPx: Int,
+    fillColor: androidx.compose.ui.graphics.Color,
+    ringColor: androidx.compose.ui.graphics.Color,
+    onDragTo: (Offset) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val latestAnchorX by rememberUpdatedState(anchorX)
+    val latestAnchorY by rememberUpdatedState(anchorY)
+    val latestLineHeight by rememberUpdatedState(lineHeightPx)
+    val latestOnDragTo by rememberUpdatedState(onDragTo)
+
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .pointerInput(isStart) {
+                var trackedParagraphPos = Offset.Zero
+                detectDragGestures(
+                    onDragStart = {
+                        trackedParagraphPos = Offset(
+                            x = latestAnchorX,
+                            y = latestAnchorY - latestLineHeight * 0.45f
+                        )
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        trackedParagraphPos += dragAmount
+                        latestOnDragTo(trackedParagraphPos)
+                    }
+                )
+            }
+    ) {
+        Canvas(modifier = Modifier.size(48.dp)) {
+            val centerX = size.width / 2f
+            val stemTop = 0f
+            val stemBottom = stemHeightPx.toFloat().coerceAtLeast(8.dp.toPx())
+            val knobRadius = 8.dp.toPx()
+            val knobCenter = Offset(centerX, stemBottom + knobRadius * 0.8f)
+
+            // Thin vertical pin attaching to the text line
+            drawLine(
+                color = fillColor,
+                start = Offset(centerX, stemTop),
+                end = Offset(centerX, knobCenter.y),
+                strokeWidth = 2.5.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            // Outer contrast ring
+            drawCircle(
+                color = ringColor,
+                radius = knobRadius + 1.8.dp.toPx(),
+                center = knobCenter
+            )
+            // Solid matte knob
+            drawCircle(
+                color = fillColor,
+                radius = knobRadius,
+                center = knobCenter
+            )
+            // Subtle inner detail ring for tactile precision
+            drawCircle(
+                color = ringColor.copy(alpha = 0.25f),
+                radius = knobRadius * 0.42f,
+                center = knobCenter,
+                style = Stroke(width = 1.dp.toPx())
+            )
         }
     }
 }
