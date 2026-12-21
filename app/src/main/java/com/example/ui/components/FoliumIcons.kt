@@ -165,6 +165,18 @@ object FoliumIcons {
         }
     }
 
+    val DocumentScanner: ImageVector by lazy {
+        strokeIcon("DocumentScanner", strokeWidth = 1.9f) {
+            moveTo(4f, 8f); verticalLineTo(5.5f); curveTo(4f, 4.67f, 4.67f, 4f, 5.5f, 4f); horizontalLineTo(8f)
+            moveTo(16f, 4f); horizontalLineTo(18.5f); curveTo(19.33f, 4f, 20f, 4.67f, 20f, 5.5f); verticalLineTo(8f)
+            moveTo(20f, 16f); verticalLineTo(18.5f); curveTo(20f, 19.33f, 19.33f, 20f, 18.5f, 20f); horizontalLineTo(16f)
+            moveTo(8f, 20f); horizontalLineTo(5.5f); curveTo(4.67f, 20f, 4f, 19.33f, 4f, 18.5f); verticalLineTo(16f)
+            moveTo(8f, 9f); horizontalLineTo(16f)
+            moveTo(8f, 12.5f); horizontalLineTo(16f)
+            moveTo(8f, 16f); horizontalLineTo(13f)
+        }
+    }
+
     val Eco: ImageVector by lazy {
         strokeIcon("Eco") {
             moveTo(12f, 20f); verticalLineTo(13f)

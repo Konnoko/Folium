@@ -21,6 +21,8 @@ data class DiscoveredFoliumFile(
     val displayName: String,
     val format: DocumentFormat,
     val suggestedSection: LibrarySection,
+    val subPath: String = "",
+    val fileSize: Long = 0L,
     val openStream: () -> InputStream?
 )
 
@@ -34,8 +36,26 @@ class FoliumFolderManager(private val context: Context) {
 
     companion object {
         const val FOLDER_NAME = "Folium"
+        const val MAX_SCAN_DEPTH = 12
         private const val BACKUP_FILE_NAME = "folium_biblioteca.json"
         private const val README_FILE_NAME = "README_Folium.txt"
+
+        private val GENERIC_SECTION_FOLDERS = setOf(
+            "folium", "manga", "mangas", "comic", "comics", "cómic", "cómics",
+            "manhwa", "manhua", "webtoon", "libros", "books", "novelas", "novels"
+        )
+
+        /**
+         * Returns the top-most series folder name from a nested subfolder path,
+         * e.g. "Manga/Berserk/Arc 1/Vol 01" -> "Berserk".
+         */
+        fun extractSeriesFolderName(subPath: String): String? {
+            return subPath.split('/')
+                .map { it.trim() }
+                .firstOrNull { segment ->
+                    segment.isNotBlank() && segment.lowercase() !in GENERIC_SECTION_FOLDERS
+                }
+        }
     }
 
     fun getAppFoliumFolder(): File {
@@ -56,8 +76,8 @@ class FoliumFolderManager(private val context: Context) {
                     """
                     Folium — Carpeta de biblioteca y respaldo / Library & Backup Folder
                     ---------------------------------------------------------------
-                    - Coloca archivos .pdf, .epub o .cbz aquí (o en Libros / Manga) para que Folium los detecte al iniciar.
-                    - Place .pdf, .epub, or .cbz files here (or inside Libros / Manga) so Folium detects them on startup.
+                    - Coloca archivos .pdf, .epub o .cbz aquí (o en cualquier subcarpeta como Libros / Manga) para que Folium los detecte al iniciar.
+                    - Place .pdf, .epub, or .cbz files here (or inside any subfolder such as Libros / Manga) so Folium detects them on startup.
                     - $BACKUP_FILE_NAME guarda la información de tus libros, progreso y notas.
                     """.trimIndent()
                 )
@@ -72,25 +92,24 @@ class FoliumFolderManager(private val context: Context) {
             val docId = uri?.let { runCatching { DocumentsContract.getTreeDocumentId(it) }.getOrNull() }
             if (!docId.isNullOrBlank()) {
                 val tail = docId.substringAfter(':', docId).trim('/')
-                return if (tail.endsWith(FOLDER_NAME, ignoreCase = true)) {
-                    tail
-                } else if (tail.isBlank()) {
-                    FOLDER_NAME
-                } else {
-                    "$tail/$FOLDER_NAME"
-                }
+                if (tail.isNotBlank()) return tail
             }
+            val rootUri = uri?.let { resolvePickedSafRoot(it) }
+            val name = rootUri?.let { queryDisplayName(it) }
+            if (!name.isNullOrBlank()) return name
         }
         return "Documents/$FOLDER_NAME"
     }
 
-    fun ensureSafFoliumSubfolders(treeUriString: String?): Uri? {
-        if (treeUriString.isNullOrBlank()) return null
-        val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: return null
-        val foliumFolderUri = findOrCreateFoliumRoot(treeUri) ?: return null
-        findOrCreateChildDir(treeUri, foliumFolderUri, "Libros")
-        findOrCreateChildDir(treeUri, foliumFolderUri, "Manga")
-        return foliumFolderUri
+    /**
+     * Resolves the exact SAF folder the user picked without ever creating a nested "Folium" folder inside it.
+     */
+    fun resolvePickedSafRoot(treeUri: Uri): Uri? {
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return null
+        return runCatching {
+            DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+        }.getOrNull()
     }
 
     fun writeLibraryBackup(
@@ -104,20 +123,20 @@ class FoliumFolderManager(private val context: Context) {
             File(folder, BACKUP_FILE_NAME).writeText(payload)
         }
 
-        // Also mirror backup JSON into shared Documents/Folium via MediaStore (zero storage permission)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            writeBackupToPublicDocuments(payload)
-        }
-
-        // Also write into persisted SAF Folium folder if user linked one
-        if (!treeUriString.isNullOrBlank()) {
+        // Only mirror backup JSON into shared Documents/Folium when no custom SAF folder is linked,
+        // so loading an existing user folder never spawns an extra unwanted Documents/Folium folder.
+        if (treeUriString.isNullOrBlank()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                writeBackupToPublicDocuments(payload)
+            }
+        } else {
             runCatching {
                 val treeUri = Uri.parse(treeUriString)
-                val foliumUri = findOrCreateFoliumRoot(treeUri) ?: return@runCatching
-                val existingDoc = findChildByName(treeUri, foliumUri, BACKUP_FILE_NAME)
+                val rootUri = resolvePickedSafRoot(treeUri) ?: return@runCatching
+                val existingDoc = findChildByName(treeUri, rootUri, BACKUP_FILE_NAME)
                 val targetUri = existingDoc ?: DocumentsContract.createDocument(
                     context.contentResolver,
-                    foliumUri,
+                    rootUri,
                     "application/json",
                     BACKUP_FILE_NAME
                 )
@@ -134,21 +153,29 @@ class FoliumFolderManager(private val context: Context) {
         val discovered = mutableListOf<DiscoveredFoliumFile>()
         val seenKeys = mutableSetOf<String>()
 
-        // 1. Always scan the app-external Folium/ folder (works offline & zero permissions)
+        // 1. Scan the app-external Folium/ workspace recursively (works offline & zero permissions)
         val localRoot = ensureFoliumWorkspaceCreated()
-        scanLocalDirectory(localRoot, subPath = "", out = discovered, seenKeys = seenKeys)
+        scanLocalDirectory(
+            dir = localRoot,
+            subPath = "",
+            depth = 0,
+            visitedPaths = mutableSetOf(),
+            out = discovered,
+            seenKeys = seenKeys
+        )
 
-        // 2. Scan shared SAF Folium/ folder if linked by user
+        // 2. Scan the exact SAF folder linked by the user recursively (all subfolders up to MAX_SCAN_DEPTH)
         if (!treeUriString.isNullOrBlank()) {
             runCatching {
                 val treeUri = Uri.parse(treeUriString)
-                val foliumDocUri = findOrCreateFoliumRoot(treeUri)
-                if (foliumDocUri != null) {
+                val rootUri = resolvePickedSafRoot(treeUri)
+                if (rootUri != null) {
                     scanSafDirectory(
                         treeUri = treeUri,
-                        dirDocUri = foliumDocUri,
+                        dirDocUri = rootUri,
                         subPath = "",
                         depth = 0,
+                        visitedDocIds = mutableSetOf(),
                         out = discovered,
                         seenKeys = seenKeys
                     )
@@ -162,25 +189,34 @@ class FoliumFolderManager(private val context: Context) {
     private fun scanLocalDirectory(
         dir: File,
         subPath: String,
+        depth: Int,
+        visitedPaths: MutableSet<String>,
         out: MutableList<DiscoveredFoliumFile>,
-        seenKeys: MutableSet<String>,
-        depth: Int = 0
+        seenKeys: MutableSet<String>
     ) {
-        if (depth > 2 || !dir.exists() || !dir.isDirectory) return
+        if (depth > MAX_SCAN_DEPTH || !dir.exists() || !dir.isDirectory) return
+        val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+        if (!visitedPaths.add(canonical)) return
+
         val children = dir.listFiles() ?: return
         for (child in children) {
+            if (child.name.startsWith(".")) continue
             if (child.isDirectory) {
                 val nextSub = if (subPath.isBlank()) child.name else "$subPath/${child.name}"
-                scanLocalDirectory(child, nextSub, out, seenKeys, depth + 1)
+                scanLocalDirectory(child, nextSub, depth + 1, visitedPaths, out, seenKeys)
             } else if (child.isFile) {
                 val format = detectFormat(child.name) ?: continue
-                val key = "local:${child.name}|${child.length()}"
+                val size = child.length()
+                val relPath = if (subPath.isBlank()) child.name else "$subPath/${child.name}"
+                val key = buildSourceKey(relPath, size)
                 if (seenKeys.add(key)) {
                     out += DiscoveredFoliumFile(
                         sourceKey = key,
                         displayName = child.name,
                         format = format,
                         suggestedSection = inferSection(subPath, format),
+                        subPath = subPath,
+                        fileSize = size,
                         openStream = { runCatching { child.inputStream() }.getOrNull() }
                     )
                 }
@@ -193,11 +229,14 @@ class FoliumFolderManager(private val context: Context) {
         dirDocUri: Uri,
         subPath: String,
         depth: Int,
+        visitedDocIds: MutableSet<String>,
         out: MutableList<DiscoveredFoliumFile>,
         seenKeys: MutableSet<String>
     ) {
-        if (depth > 2) return
+        if (depth > MAX_SCAN_DEPTH) return
         val dirId = runCatching { DocumentsContract.getDocumentId(dirDocUri) }.getOrNull() ?: return
+        if (!visitedDocIds.add(dirId)) return
+
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -206,64 +245,49 @@ class FoliumFolderManager(private val context: Context) {
             DocumentsContract.Document.COLUMN_SIZE
         )
 
-        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+        runCatching {
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
 
-            while (cursor.moveToNext()) {
-                val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
-                val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else continue
-                val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
-                val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
-                val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                while (cursor.moveToNext()) {
+                    val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else continue
+                    if (name.startsWith(".")) continue
+                    val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                    val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else 0L
+                    val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
 
-                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    val nextSub = if (subPath.isBlank()) name else "$subPath/$name"
-                    scanSafDirectory(treeUri, childUri, nextSub, depth + 1, out, seenKeys)
-                } else {
-                    val format = detectFormat(name, mime) ?: continue
-                    val key = "saf:$name|$size"
-                    if (seenKeys.add(key)) {
-                        out += DiscoveredFoliumFile(
-                            sourceKey = key,
-                            displayName = name,
-                            format = format,
-                            suggestedSection = inferSection(subPath, format),
-                            openStream = {
-                                runCatching { context.contentResolver.openInputStream(childUri) }.getOrNull()
-                            }
-                        )
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        val nextSub = if (subPath.isBlank()) name else "$subPath/$name"
+                        scanSafDirectory(treeUri, childUri, nextSub, depth + 1, visitedDocIds, out, seenKeys)
+                    } else {
+                        val format = detectFormat(name, mime) ?: continue
+                        val relPath = if (subPath.isBlank()) name else "$subPath/$name"
+                        val key = buildSourceKey(relPath, size)
+                        if (seenKeys.add(key)) {
+                            out += DiscoveredFoliumFile(
+                                sourceKey = key,
+                                displayName = name,
+                                format = format,
+                                suggestedSection = inferSection(subPath, format),
+                                subPath = subPath,
+                                fileSize = size,
+                                openStream = {
+                                    runCatching { context.contentResolver.openInputStream(childUri) }.getOrNull()
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun findOrCreateFoliumRoot(treeUri: Uri): Uri? {
-        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
-        val rootName = queryDisplayName(rootUri)
-        if (rootName.equals(FOLDER_NAME, ignoreCase = true) ||
-            rootDocId.substringAfter(':', rootDocId).trim('/').endsWith(FOLDER_NAME, ignoreCase = true)
-        ) {
-            return rootUri
-        }
-        return findOrCreateChildDir(treeUri, rootUri, FOLDER_NAME)
-    }
-
-    private fun findOrCreateChildDir(treeUri: Uri, parentUri: Uri, dirName: String): Uri? {
-        val existing = findChildByName(treeUri, parentUri, dirName)
-        if (existing != null) return existing
-        return runCatching {
-            DocumentsContract.createDocument(
-                context.contentResolver,
-                parentUri,
-                DocumentsContract.Document.MIME_TYPE_DIR,
-                dirName
-            )
-        }.getOrNull()
+    private fun buildSourceKey(relPath: String, size: Long): String {
+        return "${relPath.trim('/').lowercase()}|$size"
     }
 
     private fun findChildByName(treeUri: Uri, parentUri: Uri, targetName: String): Uri? {
@@ -317,7 +341,6 @@ class FoliumFolderManager(private val context: Context) {
             val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             val relativePath = "${Environment.DIRECTORY_DOCUMENTS}/$FOLDER_NAME"
 
-            // Remove our previous app-owned backup entry cleanly before rewriting
             val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
             resolver.delete(collection, selection, arrayOf(BACKUP_FILE_NAME, "%$FOLDER_NAME%"))
 
@@ -394,10 +417,24 @@ class FoliumFolderManager(private val context: Context) {
     }
 
     private fun inferSection(subPath: String, format: DocumentFormat): LibrarySection {
-        val lower = subPath.lowercase()
+        val segments = subPath.lowercase().split('/').filter { it.isNotBlank() }
+        val isMangaFolder = segments.any { seg ->
+            seg.contains("manga") ||
+                seg.contains("comic") ||
+                seg.contains("cómic") ||
+                seg.contains("manhwa") ||
+                seg.contains("manhua") ||
+                seg.contains("webtoon")
+        }
+        val isBooksFolder = segments.any { seg ->
+            seg.contains("libros") ||
+                seg.contains("books") ||
+                seg.contains("novelas") ||
+                seg.contains("novels")
+        }
         return when {
-            lower.contains("manga") -> LibrarySection.MANGA
-            lower.contains("libros") || lower.contains("books") -> LibrarySection.BOOKS
+            isMangaFolder -> LibrarySection.MANGA
+            isBooksFolder -> LibrarySection.BOOKS
             format == DocumentFormat.CBZ -> LibrarySection.MANGA
             else -> LibrarySection.BOOKS
         }

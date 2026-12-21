@@ -329,6 +329,10 @@ class LibraryViewModel(
         }
     }
 
+    fun showStatus(message: String) {
+        statusMessageFlow.value = message
+    }
+
     fun clearStatusMessage() {
         statusMessageFlow.value = null
     }

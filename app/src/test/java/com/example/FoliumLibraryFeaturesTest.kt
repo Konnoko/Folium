@@ -135,4 +135,45 @@ class FoliumLibraryFeaturesTest {
             droppedMangaPdf.delete()
         }
     }
+
+    @Test
+    fun `deep subfolders with identical filenames are discovered without collision and folder path is preserved`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = FoliumFolderManager(context)
+        val root = manager.ensureFoliumWorkspaceCreated()
+
+        val deepMangaA = File(root, "Manga/Berserk/Arc 1/Vol 01/Cap 01.cbz").apply {
+            parentFile?.mkdirs()
+            writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+        }
+        val deepMangaB = File(root, "Manga/Naruto/Arc 1/Vol 01/Cap 01.cbz").apply {
+            parentFile?.mkdirs()
+            writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+        }
+        val deepBook = File(root, "Libros/SciFi/Asimov/Foundation/Book1.epub").apply {
+            parentFile?.mkdirs()
+            writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+        }
+
+        try {
+            val discovered = manager.discoverFiles(null)
+            val matches = discovered.filter { it.displayName == "Cap 01.cbz" }
+            assertEquals(2, matches.size)
+            assertTrue(matches.all { it.suggestedSection == LibrarySection.MANGA })
+            assertTrue(matches[0].sourceKey != matches[1].sourceKey)
+
+            val book = discovered.firstOrNull { it.displayName == "Book1.epub" }
+            assertEquals(LibrarySection.BOOKS, book?.suggestedSection)
+
+            val customTreeUri = "content://com.android.externalstorage.documents/tree/primary%3AMis%20Libros"
+            assertEquals("Mis Libros", manager.resolveFolderDisplayPath(customTreeUri))
+
+            val existingFoliumTreeUri = "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FFolium"
+            assertEquals("Documents/Folium", manager.resolveFolderDisplayPath(existingFoliumTreeUri))
+        } finally {
+            File(root, "Manga/Berserk").deleteRecursively()
+            File(root, "Manga/Naruto").deleteRecursively()
+            File(root, "Libros/SciFi").deleteRecursively()
+        }
+    }
 }

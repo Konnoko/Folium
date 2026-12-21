@@ -5,6 +5,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -67,6 +71,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,15 +97,18 @@ import com.example.R
 import com.example.data.model.DocumentFormat
 import com.example.data.model.ReadingTheme
 import com.example.reader.EpubBlockType
+import com.example.reader.ImageTextScanner
 import com.example.reader.SelectionGranularity
 import com.example.reader.TranslatorLaunchResult
 import com.example.reader.TranslatorLauncher
 import com.example.reader.TranslatorTarget
+import com.example.ui.components.ImageOcrSheet
 import com.example.ui.components.TranslatorNotInstalledDialog
 import com.example.ui.components.TranslatorSettingsSheet
 import com.example.ui.i18n.LocalFolioStrings
 import com.example.ui.theme.FolioReaderTheme
 import com.example.ui.theme.FoliumMotion
+import kotlinx.coroutines.launch
 
 // Matte black reading filter for PDF bitmaps: #FFFFFF -> #141414, #000000 -> #EAE7E0
 private val MatteDarkPdfMatrix = ColorMatrix(
@@ -137,9 +145,54 @@ fun ReaderScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showTranslatorSheet by remember { mutableStateOf(false) }
     var dismissedSelectionGuideThisSession by remember { mutableStateOf(false) }
+    var showOcrSheet by remember { mutableStateOf(false) }
+    var isOcrScanning by remember { mutableStateOf(false) }
+    var ocrExtractedText by remember { mutableStateOf("") }
+    var ocrErrorMessage by remember { mutableStateOf<String?>(null) }
     var missingTranslatorPrompt by remember { mutableStateOf<Pair<TranslatorTarget, String>?>(null) }
 
+    val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val runBitmapOcr: (Bitmap) -> Unit = { bitmap ->
+        showOcrSheet = true
+        isOcrScanning = true
+        ocrErrorMessage = null
+        ocrExtractedText = ""
+        coroutineScope.launch {
+            ImageTextScanner.recognizeTextFromBitmap(bitmap)
+                .onSuccess { text ->
+                    ocrExtractedText = text
+                    isOcrScanning = false
+                }
+                .onFailure { err ->
+                    ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
+                    isOcrScanning = false
+                }
+        }
+    }
+
+    val ocrImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            showOcrSheet = true
+            isOcrScanning = true
+            ocrErrorMessage = null
+            ocrExtractedText = ""
+            coroutineScope.launch {
+                ImageTextScanner.recognizeTextFromUri(context, uri)
+                    .onSuccess { text ->
+                        ocrExtractedText = text
+                        isOcrScanning = false
+                    }
+                    .onFailure { err ->
+                        ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
+                        isOcrScanning = false
+                    }
+            }
+        }
+    }
 
     LaunchedEffect(uiState.statusMessage) {
         val msg = uiState.statusMessage
@@ -411,7 +464,8 @@ fun ReaderScreen(
                                 uiState = uiState,
                                 readingTheme = prefs.readingTheme,
                                 applyDarkFilter = prefs.readingTheme.isDark && prefs.pdfDarkFilter,
-                                onSwitchToTextSelection = { viewModel.setPdfViewMode(PdfViewMode.TEXT) }
+                                onSwitchToTextSelection = { viewModel.setPdfViewMode(PdfViewMode.TEXT) },
+                                onScanPageText = { uiState.pdfBitmap?.let(runBitmapOcr) }
                             )
                         } else {
                             PdfTextReflowViewer(
@@ -435,7 +489,10 @@ fun ReaderScreen(
                         }
                     }
                     activeViewKey.startsWith("cbz_") -> {
-                        CbzPageViewer(uiState = uiState)
+                        CbzPageViewer(
+                            uiState = uiState,
+                            onScanPageText = { uiState.cbzBitmap?.let(runBitmapOcr) }
+                        )
                     }
                     else -> {
                         val chapter = uiState.epubBook?.chapters?.getOrNull(uiState.currentUnit)
@@ -674,6 +731,34 @@ fun ReaderScreen(
         )
     }
 
+    // OCR Sheet (from current PDF/CBZ page bitmap or Photo Picker image)
+    if (showOcrSheet) {
+        ImageOcrSheet(
+            isScanning = isOcrScanning,
+            initialText = ocrExtractedText,
+            errorMessage = ocrErrorMessage,
+            translatorPreference = prefs.translatorPreference,
+            onCopy = { text ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Folium OCR", text))
+                viewModel.showStatus(s.copiedToClipboard)
+            },
+            onTranslate = { target, text ->
+                handleTranslate(target, text)
+            },
+            onScanAnotherImage = {
+                ocrImagePicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onAnnotate = { text ->
+                showOcrSheet = false
+                viewModel.openAnnotationEditorWithText(text)
+            },
+            onDismiss = { showOcrSheet = false }
+        )
+    }
+
     // One-time (or until "Don't remind me again") pop-up explaining Start/End selection buttons
     if (uiState.activeSelection?.let { it.blockIndex >= 0 } == true &&
         !prefs.hasSeenSelectionAdjustGuide &&
@@ -693,7 +778,10 @@ fun ReaderScreen(
 }
 
 @Composable
-private fun CbzPageViewer(uiState: ReaderUiState) {
+private fun CbzPageViewer(
+    uiState: ReaderUiState,
+    onScanPageText: () -> Unit
+) {
     val s = LocalFolioStrings.current
     var scale by remember(uiState.currentUnit) { mutableFloatStateOf(1f) }
     var offset by remember(uiState.currentUnit) { mutableStateOf(Offset.Zero) }
@@ -745,6 +833,43 @@ private fun CbzPageViewer(uiState: ReaderUiState) {
                     }
             )
         }
+
+        AnimatedVisibility(
+            visible = bitmap != null,
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(onClick = onScanPageText)
+                    .testTag("cbz_scan_ocr_pill"),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = FoliumIcons.DocumentScanner,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = s.ocrActionLabel,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -753,7 +878,8 @@ private fun PdfPageViewer(
     uiState: ReaderUiState,
     readingTheme: ReadingTheme,
     applyDarkFilter: Boolean,
-    onSwitchToTextSelection: () -> Unit
+    onSwitchToTextSelection: () -> Unit,
+    onScanPageText: () -> Unit
 ) {
     var scale by remember(uiState.currentUnit) { mutableFloatStateOf(1f) }
     var offset by remember(uiState.currentUnit) { mutableStateOf(Offset.Zero) }
@@ -813,39 +939,80 @@ private fun PdfPageViewer(
             )
         }
 
-        // Crisp matte pill to jump into word/sentence selection on this PDF page
-        AnimatedVisibility(
-            visible = uiState.pdfPageParagraphs.isNotEmpty(),
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
+        // Crisp matte pills for OCR image scan + text selection on this PDF page
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(16.dp)
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(MaterialTheme.shapes.medium)
-                    .clickable(onClick = onSwitchToTextSelection)
-                    .testTag("pdf_select_text_pill"),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
+            AnimatedVisibility(
+                visible = bitmap != null,
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 }
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable(onClick = onScanPageText)
+                        .testTag("pdf_scan_ocr_pill"),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    Icon(
-                        imageVector = FoliumIcons.TextFields,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = LocalFolioStrings.current.selectTextPill,
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = FoliumIcons.DocumentScanner,
+                            contentDescription = LocalFolioStrings.current.ocrActionLabel,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        if (uiState.pdfPageParagraphs.isEmpty()) {
+                            Text(
+                                text = LocalFolioStrings.current.ocrActionLabel,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = uiState.pdfPageParagraphs.isNotEmpty(),
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 }
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable(onClick = onSwitchToTextSelection)
+                        .testTag("pdf_select_text_pill"),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = FoliumIcons.TextFields,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = LocalFolioStrings.current.selectTextPill,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
         }

@@ -1,9 +1,13 @@
 package com.example.ui.library
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -82,6 +86,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +102,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AnnotationWithBook
@@ -105,10 +112,15 @@ import com.example.data.model.BookWithAnnotationCount
 import com.example.data.model.DocumentFormat
 import com.example.data.model.LibrarySection
 import com.example.data.model.LibraryViewMode
+import com.example.reader.ImageTextScanner
+import com.example.reader.TranslatorLaunchResult
 import com.example.reader.TranslatorLauncher
+import com.example.reader.TranslatorTarget
+import com.example.ui.components.ImageOcrSheet
 import com.example.ui.components.LibrarySettingsSheet
 import com.example.ui.components.MatteFormatBadge
 import com.example.ui.components.MatteOutlineChip
+import com.example.ui.components.TranslatorNotInstalledDialog
 import com.example.ui.components.TranslatorSettingsSheet
 import com.example.ui.i18n.LocalFolioStrings
 import com.example.ui.theme.FoliumMotion
@@ -131,8 +143,44 @@ fun LibraryScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showTranslatorSheet by remember { mutableStateOf(false) }
     var bookToDelete by remember { mutableStateOf<BookEntity?>(null) }
+    var showOcrSheet by remember { mutableStateOf(false) }
+    var isOcrScanning by remember { mutableStateOf(false) }
+    var ocrExtractedText by remember { mutableStateOf("") }
+    var ocrErrorMessage by remember { mutableStateOf<String?>(null) }
+    var missingTranslatorPrompt by remember { mutableStateOf<Pair<TranslatorTarget, String>?>(null) }
+    var selectedSeriesKey by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val shouldGroupManga = uiState.selectedFilter == LibraryFilter.ALL ||
+        uiState.selectedFilter == LibraryFilter.MANGA
+    val displayItems = remember(uiState.books, shouldGroupManga) {
+        MangaSeriesGrouper.groupManga(uiState.books, shouldGroupManga)
+    }
+    val activeSeries = remember(displayItems, selectedSeriesKey) {
+        selectedSeriesKey?.let { key ->
+            displayItems.filterIsInstance<LibraryDisplayItem.Series>()
+                .firstOrNull { it.group.key == key }?.group
+        }
+    }
+    LaunchedEffect(activeSeries, selectedSeriesKey) {
+        if (selectedSeriesKey != null && activeSeries == null) {
+            selectedSeriesKey = null
+        }
+    }
+
+    val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val handleTranslate: (TranslatorTarget, String) -> Unit = { target, text ->
+        when (val res = TranslatorLauncher.launchTranslator(context, text, target)) {
+            is TranslatorLaunchResult.Launched -> Unit
+            is TranslatorLaunchResult.AppNotInstalled -> {
+                missingTranslatorPrompt = res.target to text
+            }
+            is TranslatorLaunchResult.Error -> {
+                viewModel.showStatus(res.message)
+            }
+        }
+    }
 
     LaunchedEffect(uiState.statusMessage) {
         val msg = uiState.statusMessage
@@ -165,6 +213,28 @@ fun LibraryScreen(
                 readyMsg = s.foliumFolderCreatedMsg,
                 foundMsg = s.foliumFolderNewFoundMsg
             )
+        }
+    }
+
+    val ocrImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            showOcrSheet = true
+            isOcrScanning = true
+            ocrErrorMessage = null
+            ocrExtractedText = ""
+            coroutineScope.launch {
+                ImageTextScanner.recognizeTextFromUri(context, uri)
+                    .onSuccess { text ->
+                        ocrExtractedText = text
+                        isOcrScanning = false
+                    }
+                    .onFailure { err ->
+                        ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
+                        isOcrScanning = false
+                    }
+            }
         }
     }
 
@@ -223,6 +293,12 @@ fun LibraryScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            AnimatedVisibility(
+                visible = activeSeries == null,
+                enter = expandVertically(animationSpec = FoliumMotion.layoutSpring) + FoliumMotion.panelEnter,
+                exit = shrinkVertically(animationSpec = FoliumMotion.layoutSpring) + FoliumMotion.panelExit
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
             // Clean Minimalist Matte Top Bar (no subtitle)
             Row(
                 modifier = Modifier
@@ -234,10 +310,29 @@ fun LibraryScreen(
                 Text(
                     text = s.libraryTitle,
                     style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            ocrImagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.testTag("scan_image_ocr_button")
+                    ) {
+                        Icon(
+                            imageVector = FoliumIcons.DocumentScanner,
+                            contentDescription = s.ocrActionLabel,
+                            modifier = Modifier.size(21.dp),
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+
                     IconButton(
                         onClick = {
                             showSearch = !showSearch
@@ -469,11 +564,14 @@ fun LibraryScreen(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
 
             val contentViewKey = when {
+                activeSeries != null -> "series_detail_${activeSeries.key}"
                 uiState.selectedFilter == LibraryFilter.ANNOTATED && uiState.notes.isEmpty() -> "empty_notes"
                 uiState.selectedFilter == LibraryFilter.ANNOTATED -> "notes"
-                uiState.books.isEmpty() -> "empty_books_${uiState.selectedFilter.name}"
+                displayItems.isEmpty() -> "empty_books_${uiState.selectedFilter.name}"
                 else -> "books_${prefs.libraryViewMode.name}_${uiState.selectedFilter.name}_${uiState.booksSubFilter.name}"
             }
 
@@ -517,6 +615,23 @@ fun LibraryScreen(
                             }
                         }
                     }
+                    activeKey.startsWith("series_detail_") && activeSeries != null -> {
+                        MangaSeriesDetailView(
+                            group = activeSeries,
+                            onBack = { selectedSeriesKey = null },
+                            onOpenBook = onOpenBook,
+                            onToggleFavorite = viewModel::toggleFavorite,
+                            onMoveToSection = { book, target ->
+                                val msg = if (target == LibrarySection.BOOKS) {
+                                    s.movedToBooks(book.title)
+                                } else {
+                                    s.movedToManga(book.title)
+                                }
+                                viewModel.moveBookToSection(book, target, msg)
+                            },
+                            onRequestDelete = { book -> bookToDelete = book }
+                        )
+                    }
                     activeKey.startsWith("empty_books_") -> {
                         EmptyLibraryState(
                             modifier = Modifier
@@ -547,39 +662,59 @@ fun LibraryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(uiState.books, key = { it.book.id }) { item ->
-                                    if (isGrid) {
-                                        MatteBookGridCard(
-                                            item = item,
-                                            modifier = Modifier.animateItem(),
-                                            onClick = { onOpenBook(item.book.id) },
-                                            onToggleFavorite = { viewModel.toggleFavorite(item.book) },
-                                            onMoveToSection = { target ->
-                                                val msg = if (target == LibrarySection.BOOKS) {
-                                                    s.movedToBooks(item.book.title)
-                                                } else {
-                                                    s.movedToManga(item.book.title)
-                                                }
-                                                viewModel.moveBookToSection(item.book, target, msg)
-                                            },
-                                            onDeleteClick = { bookToDelete = item.book }
-                                        )
-                                    } else {
-                                        MatteBookListCard(
-                                            item = item,
-                                            modifier = Modifier.animateItem(),
-                                            onClick = { onOpenBook(item.book.id) },
-                                            onToggleFavorite = { viewModel.toggleFavorite(item.book) },
-                                            onMoveToSection = { target ->
-                                                val msg = if (target == LibrarySection.BOOKS) {
-                                                    s.movedToBooks(item.book.title)
-                                                } else {
-                                                    s.movedToManga(item.book.title)
-                                                }
-                                                viewModel.moveBookToSection(item.book, target, msg)
-                                            },
-                                            onDeleteClick = { bookToDelete = item.book }
-                                        )
+                                items(displayItems, key = { it.stableKey }) { displayItem ->
+                                    when (displayItem) {
+                                        is LibraryDisplayItem.Series -> {
+                                            if (isGrid) {
+                                                MatteSeriesGridCard(
+                                                    group = displayItem.group,
+                                                    modifier = Modifier.animateItem(),
+                                                    onClick = { selectedSeriesKey = displayItem.group.key }
+                                                )
+                                            } else {
+                                                MatteSeriesListCard(
+                                                    group = displayItem.group,
+                                                    modifier = Modifier.animateItem(),
+                                                    onClick = { selectedSeriesKey = displayItem.group.key }
+                                                )
+                                            }
+                                        }
+                                        is LibraryDisplayItem.Single -> {
+                                            val item = displayItem.item
+                                            if (isGrid) {
+                                                MatteBookGridCard(
+                                                    item = item,
+                                                    modifier = Modifier.animateItem(),
+                                                    onClick = { onOpenBook(item.book.id) },
+                                                    onToggleFavorite = { viewModel.toggleFavorite(item.book) },
+                                                    onMoveToSection = { target ->
+                                                        val msg = if (target == LibrarySection.BOOKS) {
+                                                            s.movedToBooks(item.book.title)
+                                                        } else {
+                                                            s.movedToManga(item.book.title)
+                                                        }
+                                                        viewModel.moveBookToSection(item.book, target, msg)
+                                                    },
+                                                    onDeleteClick = { bookToDelete = item.book }
+                                                )
+                                            } else {
+                                                MatteBookListCard(
+                                                    item = item,
+                                                    modifier = Modifier.animateItem(),
+                                                    onClick = { onOpenBook(item.book.id) },
+                                                    onToggleFavorite = { viewModel.toggleFavorite(item.book) },
+                                                    onMoveToSection = { target ->
+                                                        val msg = if (target == LibrarySection.BOOKS) {
+                                                            s.movedToBooks(item.book.title)
+                                                        } else {
+                                                            s.movedToManga(item.book.title)
+                                                        }
+                                                        viewModel.moveBookToSection(item.book, target, msg)
+                                                    },
+                                                    onDeleteClick = { bookToDelete = item.book }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -666,6 +801,59 @@ fun LibraryScreen(
         )
     }
 
+    if (showOcrSheet) {
+        ImageOcrSheet(
+            isScanning = isOcrScanning,
+            initialText = ocrExtractedText,
+            errorMessage = ocrErrorMessage,
+            translatorPreference = prefs.translatorPreference,
+            onCopy = { text ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Folium OCR", text))
+                viewModel.showStatus(s.copiedToClipboard)
+            },
+            onTranslate = { target, text ->
+                handleTranslate(target, text)
+            },
+            onScanAnotherImage = {
+                ocrImagePicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onDismiss = { showOcrSheet = false }
+        )
+    }
+
+    missingTranslatorPrompt?.let { (target, text) ->
+        val availability = remember(missingTranslatorPrompt) { TranslatorLauncher.checkAvailability(context) }
+        val otherInstalled = when (target) {
+            TranslatorTarget.DEEPL -> if (availability.googleInstalled) TranslatorTarget.GOOGLE_TRANSLATE else null
+            TranslatorTarget.GOOGLE_TRANSLATE -> if (availability.deeplInstalled) TranslatorTarget.DEEPL else null
+        }
+        TranslatorNotInstalledDialog(
+            target = target,
+            selectedText = text,
+            otherInstalledTarget = otherInstalled,
+            onUseOtherApp = { alt ->
+                missingTranslatorPrompt = null
+                handleTranslate(alt, text)
+            },
+            onOpenSystemChooser = {
+                missingTranslatorPrompt = null
+                TranslatorLauncher.launchSystemTextChooser(context, text)
+            },
+            onOpenWeb = {
+                missingTranslatorPrompt = null
+                TranslatorLauncher.openWebTranslator(context, text, target)
+            },
+            onOpenPlayStore = {
+                missingTranslatorPrompt = null
+                TranslatorLauncher.openInPlayStore(context, target)
+            },
+            onDismiss = { missingTranslatorPrompt = null }
+        )
+    }
+
     bookToDelete?.let { pending ->
         AlertDialog(
             onDismissRequest = { bookToDelete = null },
@@ -698,7 +886,7 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun BookCoverThumbnail(
+internal fun BookCoverThumbnail(
     coverPath: String?,
     title: String,
     formatLabel: String,
@@ -1126,7 +1314,7 @@ private fun MatteBookGridCard(
 }
 
 @Composable
-private fun BookCardOptionsMenu(
+internal fun BookCardOptionsMenu(
     expanded: Boolean,
     book: BookEntity,
     onDismiss: () -> Unit,

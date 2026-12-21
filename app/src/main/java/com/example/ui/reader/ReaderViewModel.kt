@@ -383,6 +383,14 @@ class ReaderViewModel(
         )
     }
 
+    fun openAnnotationEditorWithText(text: String) {
+        _state.value = _state.value.copy(
+            editingAnnotation = null,
+            draftAnnotationText = text.trim(),
+            showAnnotationEditor = true
+        )
+    }
+
     fun openNewPageNoteEditor() {
         val unitLabel = currentUnitLabel()
         _state.value = _state.value.copy(

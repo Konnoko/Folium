@@ -186,7 +186,21 @@ data class FolioStrings(
     val readingThemeBlack: String,
     val readingThemeAmoled: String,
     val addBookToFavorites: String,
-    val bookInFavorites: String
+    val bookInFavorites: String,
+    // OCR image scanner
+    val ocrActionLabel: String,
+    val ocrSheetTitle: String,
+    val ocrSheetSubtitle: String,
+    val ocrScanning: String,
+    val ocrExtractedLabel: String,
+    val ocrNoTextTitle: String,
+    val ocrNoTextBody: String,
+    val ocrErrorTitle: String,
+    val ocrPickImageButton: String,
+    // Manga series grouping
+    val seriesChapterCount: (Int) -> String,
+    val seriesProgress: (Int, Int) -> String,
+    val seriesContinueButton: String
 ) {
     fun themeName(theme: com.example.data.model.AppTheme): String = when (theme) {
         com.example.data.model.AppTheme.LIGHT -> themeLight
@@ -273,7 +287,7 @@ private val SpanishStrings = FolioStrings(
     tapZonesGuideResetHint = "Podrás ajustar las zonas táctiles al abrir el próximo libro",
     foliumFolderSectionTitle = "Carpeta Folium",
     foliumFolderAutoScanTitle = "Detectar cambios al iniciar",
-    foliumFolderAutoScanSubtitle = "Escanea la carpeta Folium al abrir la app para detectar nuevos archivos",
+    foliumFolderAutoScanSubtitle = "Escanea tu carpeta y todas sus subcarpetas al abrir la app para detectar nuevos archivos",
     foliumFolderPathLabel = { path -> "Carpeta: $path" },
     foliumFolderLinkButton = "Crear / Vincular carpeta Folium",
     foliumFolderLinkedStatus = "Carpeta compartida vinculada",
@@ -390,7 +404,19 @@ private val SpanishStrings = FolioStrings(
     readingThemeBlack = "Negro",
     readingThemeAmoled = "AMOLED",
     addBookToFavorites = "Añadir este libro a favoritos",
-    bookInFavorites = "En favoritos"
+    bookInFavorites = "En favoritos",
+    ocrActionLabel = "Escanear texto",
+    ocrSheetTitle = "Texto escaneado (OCR)",
+    ocrSheetSubtitle = "Reconocimiento en el dispositivo. Edita, copia o envía el texto a DeepL o Google Traductor.",
+    ocrScanning = "Escaneando texto en la imagen…",
+    ocrExtractedLabel = "Texto detectado",
+    ocrNoTextTitle = "No se detectó texto",
+    ocrNoTextBody = "Prueba con una imagen más nítida o con mejor contraste.",
+    ocrErrorTitle = "No se pudo escanear la imagen",
+    ocrPickImageButton = "Elegir otra imagen",
+    seriesChapterCount = { n -> if (n == 1) "1 capítulo" else "$n capítulos" },
+    seriesProgress = { done, total -> "$done/$total leídos" },
+    seriesContinueButton = "Continuar"
 )
 
 private val EnglishStrings = FolioStrings(
@@ -453,7 +479,7 @@ private val EnglishStrings = FolioStrings(
     tapZonesGuideResetHint = "You can adjust the tap zones next time you open a book",
     foliumFolderSectionTitle = "Folium folder",
     foliumFolderAutoScanTitle = "Detect new files on startup",
-    foliumFolderAutoScanSubtitle = "Scans your Folium folder on every launch for newly added documents",
+    foliumFolderAutoScanSubtitle = "Scans your folder and all nested subfolders on every launch for newly added documents",
     foliumFolderPathLabel = { path -> "Folder: $path" },
     foliumFolderLinkButton = "Create / Link Folium folder",
     foliumFolderLinkedStatus = "Shared folder linked",
@@ -570,7 +596,19 @@ private val EnglishStrings = FolioStrings(
     readingThemeBlack = "Black",
     readingThemeAmoled = "AMOLED",
     addBookToFavorites = "Add this book to favorites",
-    bookInFavorites = "In favorites"
+    bookInFavorites = "In favorites",
+    ocrActionLabel = "Scan text",
+    ocrSheetTitle = "Scanned text (OCR)",
+    ocrSheetSubtitle = "On-device recognition. Edit, copy, or send the text to DeepL or Google Translate.",
+    ocrScanning = "Scanning text in image…",
+    ocrExtractedLabel = "Detected text",
+    ocrNoTextTitle = "No text detected",
+    ocrNoTextBody = "Try a sharper image or one with higher contrast.",
+    ocrErrorTitle = "Could not scan image",
+    ocrPickImageButton = "Choose another image",
+    seriesChapterCount = { n -> if (n == 1) "1 chapter" else "$n chapters" },
+    seriesProgress = { done, total -> "$done/$total read" },
+    seriesContinueButton = "Continue"
 )
 
 fun stringsFor(language: AppLanguage): FolioStrings = when (language) {

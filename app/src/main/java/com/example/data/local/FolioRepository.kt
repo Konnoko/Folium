@@ -239,7 +239,8 @@ class FolioRepository(
         input: InputStream,
         displayName: String,
         format: DocumentFormat,
-        section: LibrarySection
+        section: LibrarySection,
+        subPath: String = ""
     ): BookEntity {
         val idPrefix = UUID.randomUUID().toString()
         val destFile = File(booksDir, "$idPrefix.${format.extension}")
@@ -251,7 +252,19 @@ class FolioRepository(
         val hasCover = extractCover(format, destFile, coverFile)
         val resolvedCover = if (hasCover) coverFile.absolutePath else null
 
-        val baseTitle = displayName.substringBeforeLast('.').ifBlank { "Sin título" }
+        val rawBaseTitle = displayName.substringBeforeLast('.').ifBlank { "Sin título" }
+        val seriesPrefix = if (section == LibrarySection.MANGA && subPath.isNotBlank()) {
+            FoliumFolderManager.extractSeriesFolderName(subPath)
+        } else {
+            null
+        }
+        val baseTitle = if (!seriesPrefix.isNullOrBlank() &&
+            !rawBaseTitle.contains(seriesPrefix, ignoreCase = true)
+        ) {
+            "$seriesPrefix — $rawBaseTitle"
+        } else {
+            rawBaseTitle
+        }
         val entity = when (format) {
             DocumentFormat.PDF -> {
                 val meta = PdfEngine.extractMetadata(context, destFile)
@@ -356,14 +369,11 @@ class FolioRepository(
     suspend fun linkAndSetupFoliumFolder(treeUri: Uri): FoliumScanResult = withContext(Dispatchers.IO) {
         val uriString = treeUri.toString()
         preferencesRepository.setFoliumFolderUri(uriString)
-        folderManager.ensureSafFoliumSubfolders(uriString)
         scanFoliumFolderForNewContent(forceScanAll = false)
     }
 
     suspend fun createOrSyncFoliumFolder(): FoliumScanResult = withContext(Dispatchers.IO) {
         folderManager.ensureFoliumWorkspaceCreated()
-        val treeUri = preferencesRepository.preferences.first().foliumFolderUri
-        folderManager.ensureSafFoliumSubfolders(treeUri)
         syncBackupToFoliumFolder()
         scanFoliumFolderForNewContent(forceScanAll = false)
     }
@@ -374,7 +384,12 @@ class FolioRepository(
             val treeUri = prefs.foliumFolderUri
             val knownKeys = if (forceScanAll) emptySet() else preferencesRepository.getKnownFoliumFiles()
             val existingBooks = dao.getAllBooks()
-            val existingKeys = existingBooks.map { "${it.title.lowercase()}|${it.format.lowercase()}" }.toMutableSet()
+            val existingTitleFormatKeys = existingBooks
+                .map { "${it.title.lowercase()}|${it.format.lowercase()}" }
+                .toMutableSet()
+            val existingTitleFormatSizes = existingBooks
+                .map { "${it.title.lowercase()}|${it.format.lowercase()}|${File(it.localPath).length()}" }
+                .toMutableSet()
 
             val discovered = folderManager.discoverFiles(treeUri)
             val newImportedTitles = mutableListOf<String>()
@@ -385,7 +400,14 @@ class FolioRepository(
 
                 val candidateTitle = item.displayName.substringBeforeLast('.').trim()
                 val titleFormatKey = "${candidateTitle.lowercase()}|${item.format.name.lowercase()}"
-                if (existingKeys.contains(titleFormatKey)) {
+                val titleFormatSizeKey = "$titleFormatKey|${item.fileSize}"
+
+                val alreadyPresent = if (item.subPath.isBlank()) {
+                    existingTitleFormatKeys.contains(titleFormatKey)
+                } else {
+                    item.fileSize > 0L && existingTitleFormatSizes.contains(titleFormatSizeKey)
+                }
+                if (alreadyPresent) {
                     newKeysToRecord += item.sourceKey
                     continue
                 }
@@ -396,10 +418,17 @@ class FolioRepository(
                             input = stream,
                             displayName = item.displayName,
                             format = item.format,
-                            section = item.suggestedSection
+                            section = item.suggestedSection,
+                            subPath = item.subPath
                         )
                         newImportedTitles += imported.title
-                        existingKeys += "${imported.title.lowercase()}|${imported.format.lowercase()}"
+                        val importedKey = "${imported.title.lowercase()}|${imported.format.lowercase()}"
+                        existingTitleFormatKeys += importedKey
+                        val importedSize = File(imported.localPath).length()
+                        existingTitleFormatSizes += "$importedKey|$importedSize"
+                        if (item.fileSize > 0L) {
+                            existingTitleFormatSizes += "$titleFormatKey|${item.fileSize}"
+                        }
                     }
                 }
                 newKeysToRecord += item.sourceKey
