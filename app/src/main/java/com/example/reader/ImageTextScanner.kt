@@ -25,13 +25,13 @@ object ImageTextScanner {
                 val decoded = decodeUriBitmap(context, uri)
                 if (decoded != null) {
                     try {
-                        recognizeFromSafeBitmap(decoded)
+                        recognizeWithMultiPass(decoded)
                     } finally {
                         if (!decoded.isRecycled) decoded.recycle()
                     }
                 } else {
                     val image = InputImage.fromFilePath(context, uri)
-                    recognize(image)
+                    recognizeSingle(image)
                 }
             }
         }
@@ -39,7 +39,8 @@ object ImageTextScanner {
     suspend fun recognizeTextFromBitmap(
         context: Context,
         bitmap: Bitmap,
-        normCrop: Rect? = null
+        normCrop: Rect? = null,
+        useMultiPassMangaMode: Boolean = true
     ): Result<String> =
         withContext(Dispatchers.Default) {
             runCatching {
@@ -50,7 +51,11 @@ object ImageTextScanner {
                     bitmap
                 }
                 try {
-                    recognizeFromSafeBitmap(workingBitmap)
+                    if (useMultiPassMangaMode) {
+                        recognizeWithMultiPass(workingBitmap)
+                    } else {
+                        recognizeSafeSingle(workingBitmap)
+                    }
                 } finally {
                     if (workingBitmap !== bitmap && !workingBitmap.isRecycled) {
                         workingBitmap.recycle()
@@ -58,6 +63,45 @@ object ImageTextScanner {
                 }
             }
         }
+
+    /**
+     * Runs ML Kit across preprocessed variants (upscaled color, stretched grayscale,
+     * adaptive binary for colored/outlined manga panels, and inverted contrast) using
+     * a single TextRecognizer instance, selecting the highest-scoring clean result.
+     */
+    private suspend fun recognizeWithMultiPass(source: Bitmap): String {
+        require(!source.isRecycled && source.width > 0 && source.height > 0) {
+            "Image is empty or no longer available"
+        }
+        val variants = OcrPreprocessor.buildVariants(source)
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            var bestText = ""
+            var bestScore = Float.NEGATIVE_INFINITY
+
+            for (variant in variants) {
+                val visionText = runCatching {
+                    processWithRecognizer(recognizer, InputImage.fromBitmap(variant.bitmap, 0))
+                }.getOrNull() ?: continue
+
+                val candidate = toCandidate(visionText, variant.passWeight)
+                val score = OcrTextPostProcessor.scoreCandidate(candidate)
+                val formatted = formatRecognizedText(visionText)
+                if (formatted.isNotBlank() && score > bestScore) {
+                    bestScore = score
+                    bestText = formatted
+                }
+            }
+            return bestText
+        } finally {
+            runCatching { recognizer.close() }
+            for (variant in variants) {
+                if (!variant.bitmap.isRecycled) {
+                    variant.bitmap.recycle()
+                }
+            }
+        }
+    }
 
     private fun cropBitmapNormalized(source: Bitmap, norm: Rect): Bitmap {
         val srcW = source.width
@@ -80,7 +124,7 @@ object ImageTextScanner {
         }
     }
 
-    private suspend fun recognizeFromSafeBitmap(source: Bitmap): String {
+    private suspend fun recognizeSafeSingle(source: Bitmap): String {
         require(!source.isRecycled && source.width > 0 && source.height > 0) {
             "Image is empty or no longer available"
         }
@@ -94,8 +138,7 @@ object ImageTextScanner {
             source
         }
         return try {
-            val image = InputImage.fromBitmap(working, 0)
-            recognize(image)
+            recognizeSingle(InputImage.fromBitmap(working, 0))
         } finally {
             if (working !== source && !working.isRecycled) {
                 working.recycle()
@@ -108,7 +151,7 @@ object ImageTextScanner {
             val source = ImageDecoder.createSource(context.contentResolver, uri)
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                val maxDim = 2200
+                val maxDim = 2400
                 val w = info.size.width
                 val h = info.size.height
                 if (w > maxDim || h > maxDim) {
@@ -130,40 +173,53 @@ object ImageTextScanner {
         }
     }.getOrNull()
 
-    private suspend fun recognize(image: InputImage): String {
+    private suspend fun recognizeSingle(image: InputImage): String {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         return try {
-            val result = suspendCancellableCoroutine<Text> { continuation ->
-                recognizer.process(image)
-                    .addOnSuccessListener { text ->
-                        if (continuation.isActive) {
-                            continuation.resume(text)
-                        }
-                    }
-                    .addOnFailureListener { error ->
-                        if (continuation.isActive) {
-                            continuation.resumeWith(Result.failure(error))
-                        }
-                    }
-            }
+            val result = processWithRecognizer(recognizer, image)
             formatRecognizedText(result)
         } finally {
             runCatching { recognizer.close() }
         }
     }
 
-    internal fun formatRecognizedText(visionText: Text): String {
-        val blocks = visionText.textBlocks
-            .mapNotNull { block ->
-                val lines = block.lines
-                    .map { it.text.trim() }
-                    .filter { it.isNotEmpty() }
-                if (lines.isEmpty()) null else lines.joinToString("\n")
+    private suspend fun processWithRecognizer(
+        recognizer: com.google.mlkit.vision.text.TextRecognizer,
+        image: InputImage
+    ): Text = suspendCancellableCoroutine { continuation ->
+        recognizer.process(image)
+            .addOnSuccessListener { text ->
+                if (continuation.isActive) {
+                    continuation.resume(text)
+                }
             }
-        return if (blocks.isNotEmpty()) {
-            blocks.joinToString("\n\n")
-        } else {
-            visionText.text.trim()
+            .addOnFailureListener { error ->
+                if (continuation.isActive) {
+                    continuation.resumeWith(Result.failure(error))
+                }
+            }
+    }
+
+    private fun toCandidate(visionText: Text, passWeight: Float): OcrTextPostProcessor.RecognizedCandidate {
+        val blocks = visionText.textBlocks.map { block ->
+            block.lines.map { line ->
+                OcrTextPostProcessor.RecognizedLine(
+                    text = line.text,
+                    confidence = runCatching { line.confidence }.getOrNull()
+                )
+            }
         }
+        return OcrTextPostProcessor.RecognizedCandidate(
+            blocks = blocks,
+            rawText = visionText.text,
+            passWeight = passWeight
+        )
+    }
+
+    internal fun formatRecognizedText(visionText: Text): String {
+        val blocks = visionText.textBlocks.map { block ->
+            block.lines.map { it.text }
+        }
+        return OcrTextPostProcessor.formatAndClean(blocks, visionText.text)
     }
 }

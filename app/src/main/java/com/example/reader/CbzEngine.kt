@@ -135,6 +135,72 @@ object CbzEngine {
         decoded
     }
 
+    /**
+     * Extracts a normalized region [0..1] from the FULL native-resolution CBZ page image in ARGB_8888
+     * for maximum OCR accuracy on small, colored, or outlined manga speech bubbles.
+     */
+    suspend fun renderPageRegionBitmap(
+        file: File,
+        pageIndex: Int,
+        normCrop: NormRect
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            val bytes = readPageBytes(file, pageIndex) ?: return@runCatching null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val origW = bounds.outWidth
+            val origH = bounds.outHeight
+            if (origW <= 0 || origH <= 0) return@runCatching null
+
+            val minW = minOf(8, origW).coerceAtLeast(1)
+            val minH = minOf(8, origH).coerceAtLeast(1)
+            val left = kotlin.math.round(normCrop.left * origW).toInt().coerceIn(0, (origW - minW).coerceAtLeast(0))
+            val top = kotlin.math.round(normCrop.top * origH).toInt().coerceIn(0, (origH - minH).coerceAtLeast(0))
+            val right = kotlin.math.round(normCrop.right * origW).toInt().coerceIn((left + minW).coerceAtMost(origW), origW)
+            val bottom = kotlin.math.round(normCrop.bottom * origH).toInt().coerceIn((top + minH).coerceAtMost(origH), origH)
+
+            val regionRect = android.graphics.Rect(left, top, right, bottom)
+            val opts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                val regionMax = maxOf(right - left, bottom - top)
+                var sample = 1
+                while ((regionMax / sample) > 2400) sample *= 2
+                inSampleSize = sample
+            }
+
+            // Fast native region decode (JPG/PNG/WebP/HEIF)
+            val regionBmp = runCatching {
+                val decoder = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    android.graphics.BitmapRegionDecoder.newInstance(bytes, 0, bytes.size)
+                } else {
+                    @Suppress("DEPRECATION")
+                    android.graphics.BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
+                }
+                try {
+                    decoder?.decodeRegion(regionRect, opts)
+                } finally {
+                    decoder?.recycle()
+                }
+            }.getOrNull()
+
+            if (regionBmp != null) return@runCatching regionBmp
+
+            // Fallback for formats not supported by BitmapRegionDecoder (e.g., GIF/AVIF)
+            val full = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@runCatching null
+            try {
+                val fW = full.width
+                val fH = full.height
+                val fLeft = kotlin.math.round(normCrop.left * fW).toInt().coerceIn(0, (fW - 1).coerceAtLeast(0))
+                val fTop = kotlin.math.round(normCrop.top * fH).toInt().coerceIn(0, (fH - 1).coerceAtLeast(0))
+                val fRight = kotlin.math.round(normCrop.right * fW).toInt().coerceIn((fLeft + 1).coerceAtMost(fW), fW)
+                val fBottom = kotlin.math.round(normCrop.bottom * fH).toInt().coerceIn((fTop + 1).coerceAtMost(fH), fH)
+                Bitmap.createBitmap(full, fLeft, fTop, (fRight - fLeft).coerceAtLeast(1), (fBottom - fTop).coerceAtLeast(1))
+            } finally {
+                if (!full.isRecycled) full.recycle()
+            }
+        }.getOrNull()
+    }
+
     suspend fun preloadPage(
         file: File,
         pageIndex: Int,

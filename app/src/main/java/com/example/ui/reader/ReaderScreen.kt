@@ -244,21 +244,43 @@ fun ReaderScreen(
                 viewModel.showStatus(s.ocrNoTextTitle)
             } else {
                 val normRect = Rect(mapped.left, mapped.top, mapped.right, mapped.bottom)
+                val currentBook = book
+                val currentPageIndex = uiState.currentUnit
                 showOcrCropOverlay = false
                 showOcrSheet = true
                 isOcrScanning = true
                 ocrErrorMessage = null
                 ocrExtractedText = ""
                 coroutineScope.launch {
-                    ImageTextScanner.recognizeTextFromBitmap(context, bmp, normRect)
-                        .onSuccess { text ->
-                            ocrExtractedText = text
-                            isOcrScanning = false
+                    val highResRegion = if (isCbz && currentBook != null) {
+                        com.example.reader.CbzEngine.renderPageRegionBitmap(
+                            file = java.io.File(currentBook.localPath),
+                            pageIndex = currentPageIndex,
+                            normCrop = mapped
+                        )
+                    } else {
+                        null
+                    }
+                    try {
+                        val result = if (highResRegion != null) {
+                            ImageTextScanner.recognizeTextFromBitmap(context, highResRegion, null)
+                        } else {
+                            ImageTextScanner.recognizeTextFromBitmap(context, bmp, normRect)
                         }
-                        .onFailure { err ->
-                            ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
-                            isOcrScanning = false
+                        result
+                            .onSuccess { text ->
+                                ocrExtractedText = text
+                                isOcrScanning = false
+                            }
+                            .onFailure { err ->
+                                ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
+                                isOcrScanning = false
+                            }
+                    } finally {
+                        if (highResRegion != null && !highResRegion.isRecycled) {
+                            highResRegion.recycle()
                         }
+                    }
                 }
             }
         }
