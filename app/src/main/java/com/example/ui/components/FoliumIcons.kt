@@ -44,6 +44,13 @@ object FoliumIcons {
             pathBuilder = block
         ).build()
 
+    val Add: ImageVector by lazy {
+        strokeIcon("Add", strokeWidth = 2.1f) {
+            moveTo(12f, 5f); verticalLineTo(19f)
+            moveTo(5f, 12f); horizontalLineTo(19f)
+        }
+    }
+
     val Article: ImageVector by lazy {
         icon("Article") {
             moveTo(19f, 5f); verticalLineTo(19f); horizontalLineTo(5f); verticalLineTo(5f); close()
@@ -95,6 +102,33 @@ object FoliumIcons {
             curveTo(21f, 5.9f, 20.1f, 5f, 19f, 5f); close()
             moveTo(19f, 21f); horizontalLineTo(8f); verticalLineTo(7f); horizontalLineTo(19f); close()
         }
+    }
+
+    val Contrast: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Folium.Contrast",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12f, 3.5f)
+            curveTo(16.69f, 3.5f, 20.5f, 7.31f, 20.5f, 12f)
+            curveTo(20.5f, 16.69f, 16.69f, 20.5f, 12f, 20.5f)
+            curveTo(7.31f, 20.5f, 3.5f, 16.69f, 3.5f, 12f)
+            curveTo(3.5f, 7.31f, 7.31f, 3.5f, 12f, 3.5f); close()
+        }.path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 4f)
+            curveTo(16.42f, 4f, 20f, 7.58f, 20f, 12f)
+            curveTo(20f, 16.42f, 16.42f, 20f, 12f, 20f)
+            close()
+        }.build()
     }
 
     val CreateNewFolder: ImageVector by lazy {
@@ -246,6 +280,12 @@ object FoliumIcons {
             curveTo(3f, 16.97f, 7.03f, 21f, 12f, 21f)
             curveTo(16.97f, 21f, 21f, 16.97f, 21f, 12f)
             curveTo(21f, 7.03f, 16.97f, 3f, 12f, 3f); close()
+        }
+    }
+
+    val Remove: ImageVector by lazy {
+        strokeIcon("Remove", strokeWidth = 2.1f) {
+            moveTo(5f, 12f); horizontalLineTo(19f)
         }
     }
 

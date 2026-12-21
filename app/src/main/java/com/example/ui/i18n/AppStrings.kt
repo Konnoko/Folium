@@ -2,6 +2,7 @@ package com.example.ui.i18n
 
 import androidx.compose.runtime.compositionLocalOf
 import com.example.data.model.AppLanguage
+import com.example.data.model.ReadingTheme
 import com.example.data.model.TranslatorPreference
 
 data class FolioStrings(
@@ -128,7 +129,22 @@ data class FolioStrings(
     val noNotesBody: String,
     val wordPill: String,
     val sentencePill: String,
-    val expandWord: String,
+    val selectionStartLabel: String,
+    val selectionEndLabel: String,
+    val expandStartDesc: String,
+    val shrinkStartDesc: String,
+    val shrinkEndDesc: String,
+    val expandEndDesc: String,
+    val selectionWordCount: (Int) -> String,
+    val selectionGuideTitle: String,
+    val selectionGuideSubtitle: String,
+    val selectionGuideStartPlus: String,
+    val selectionGuideStartMinus: String,
+    val selectionGuideEndMinus: String,
+    val selectionGuideEndPlus: String,
+    val selectionGuideDisabledNote: String,
+    val selectionGuideDontRemind: String,
+    val selectionGuideGotIt: String,
     val annotate: String,
     val copy: String,
     val copiedToClipboard: String,
@@ -165,12 +181,23 @@ data class FolioStrings(
     val themeLabel: String,
     val themeLight: String,
     val themeMoss: String,
-    val themeDark: String
+    val themeDark: String,
+    val readingThemeWhite: String,
+    val readingThemeBlack: String,
+    val readingThemeAmoled: String,
+    val addBookToFavorites: String,
+    val bookInFavorites: String
 ) {
     fun themeName(theme: com.example.data.model.AppTheme): String = when (theme) {
         com.example.data.model.AppTheme.LIGHT -> themeLight
         com.example.data.model.AppTheme.MOSS -> themeMoss
         com.example.data.model.AppTheme.DARK -> themeDark
+    }
+
+    fun readingThemeName(theme: ReadingTheme): String = when (theme) {
+        ReadingTheme.WHITE -> readingThemeWhite
+        ReadingTheme.BLACK -> readingThemeBlack
+        ReadingTheme.AMOLED -> readingThemeAmoled
     }
 
     fun translatorPrefLabel(pref: TranslatorPreference): String = when (pref) {
@@ -307,7 +334,22 @@ private val SpanishStrings = FolioStrings(
     noNotesBody = "Subraya una cita o guarda una nota en cualquier PDF o EPUB para verla aquí.",
     wordPill = "Palabra",
     sentencePill = "Frase entera",
-    expandWord = "Palabra",
+    selectionStartLabel = "Inicio",
+    selectionEndLabel = "Fin",
+    expandStartDesc = "Añadir palabra anterior",
+    shrinkStartDesc = "Quitar primera palabra",
+    shrinkEndDesc = "Quitar última palabra",
+    expandEndDesc = "Añadir palabra siguiente",
+    selectionWordCount = { n -> if (n == 1) "1 palabra" else "$n palabras" },
+    selectionGuideTitle = "Cómo ajustar tu selección",
+    selectionGuideSubtitle = "Usa los controles de Inicio y Fin para añadir o quitar palabras una a una:",
+    selectionGuideStartPlus = "Añade la palabra anterior a la izquierda.",
+    selectionGuideStartMinus = "Quita la primera palabra seleccionada.",
+    selectionGuideEndMinus = "Quita la última palabra seleccionada.",
+    selectionGuideEndPlus = "Añade la palabra siguiente a la derecha.",
+    selectionGuideDisabledNote = "Si un botón aparece atenuado, ya llegaste al borde del párrafo o queda una sola palabra. Puedes volver a consultar esto en la Guía interactiva de Folium.",
+    selectionGuideDontRemind = "No recordarme esto otra vez",
+    selectionGuideGotIt = "Entendido",
     annotate = "Anotar",
     copy = "Copiar",
     copiedToClipboard = "Texto copiado al portapapeles",
@@ -343,7 +385,12 @@ private val SpanishStrings = FolioStrings(
     themeLabel = "Tema de lectura",
     themeLight = "Claro",
     themeMoss = "Verde musgo",
-    themeDark = "Oscuro"
+    themeDark = "Oscuro",
+    readingThemeWhite = "Blanco",
+    readingThemeBlack = "Negro",
+    readingThemeAmoled = "AMOLED",
+    addBookToFavorites = "Añadir este libro a favoritos",
+    bookInFavorites = "En favoritos"
 )
 
 private val EnglishStrings = FolioStrings(
@@ -467,7 +514,22 @@ private val EnglishStrings = FolioStrings(
     noNotesBody = "Highlight a quote or add a note in any PDF or EPUB to jump straight back to it here.",
     wordPill = "Word",
     sentencePill = "Sentence",
-    expandWord = "Word",
+    selectionStartLabel = "Start",
+    selectionEndLabel = "End",
+    expandStartDesc = "Add previous word",
+    shrinkStartDesc = "Remove first word",
+    shrinkEndDesc = "Remove last word",
+    expandEndDesc = "Add next word",
+    selectionWordCount = { n -> if (n == 1) "1 word" else "$n words" },
+    selectionGuideTitle = "How to adjust your selection",
+    selectionGuideSubtitle = "Use the Start and End controls to add or remove words one at a time:",
+    selectionGuideStartPlus = "Adds the previous word on the left.",
+    selectionGuideStartMinus = "Removes the first selected word.",
+    selectionGuideEndMinus = "Removes the last selected word.",
+    selectionGuideEndPlus = "Adds the next word on the right.",
+    selectionGuideDisabledNote = "If a button looks dimmed, you reached the paragraph edge or only one word remains. You can revisit this anytime in the Folium Interactive Guide.",
+    selectionGuideDontRemind = "Don't remind me again",
+    selectionGuideGotIt = "Got it",
     annotate = "Annotate",
     copy = "Copy",
     copiedToClipboard = "Copied to clipboard",
@@ -503,7 +565,12 @@ private val EnglishStrings = FolioStrings(
     themeLabel = "Reading theme",
     themeLight = "Light",
     themeMoss = "Moss green",
-    themeDark = "Dark"
+    themeDark = "Dark",
+    readingThemeWhite = "White",
+    readingThemeBlack = "Black",
+    readingThemeAmoled = "AMOLED",
+    addBookToFavorites = "Add this book to favorites",
+    bookInFavorites = "In favorites"
 )
 
 fun stringsFor(language: AppLanguage): FolioStrings = when (language) {

@@ -14,6 +14,7 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.AppTheme
 import com.example.data.model.LibraryViewMode
 import com.example.data.model.ReaderPreferences
+import com.example.data.model.ReadingTheme
 import com.example.data.model.SingleTapZone
 import com.example.data.model.TapZoneConfig
 import com.example.data.model.TapZoneShape
@@ -36,6 +37,7 @@ class PreferencesRepository(private val context: Context) {
     private object Keys {
         val DARK_MODE = booleanPreferencesKey("dark_mode")
         val APP_THEME = stringPreferencesKey("app_theme")
+        val READING_THEME = stringPreferencesKey("reading_theme")
         val FONT_SIZE_SP = floatPreferencesKey("font_size_sp")
         val LINE_HEIGHT_MULT = floatPreferencesKey("line_height_mult")
         val TRANSLATOR_PREF = stringPreferencesKey("translator_pref")
@@ -44,6 +46,7 @@ class PreferencesRepository(private val context: Context) {
         val LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
         val TAP_TURN_PAGES = booleanPreferencesKey("tap_turn_pages")
         val HAS_SEEN_TAP_ZONES_GUIDE = booleanPreferencesKey("has_seen_tap_zones_guide")
+        val HAS_SEEN_SELECTION_ADJUST_GUIDE = booleanPreferencesKey("has_seen_selection_adjust_guide")
         val PREV_ZONE_X = floatPreferencesKey("prev_zone_x")
         val PREV_ZONE_Y = floatPreferencesKey("prev_zone_y")
         val PREV_ZONE_W = floatPreferencesKey("prev_zone_w")
@@ -70,9 +73,12 @@ class PreferencesRepository(private val context: Context) {
         .map { prefs ->
         val resolvedTheme = prefs[Keys.APP_THEME]?.let { AppTheme.fromId(it) }
             ?: if (prefs[Keys.DARK_MODE] == true) AppTheme.DARK else AppTheme.LIGHT
+        val resolvedReadingTheme = prefs[Keys.READING_THEME]?.let { ReadingTheme.fromId(it) }
+            ?: if (resolvedTheme == AppTheme.DARK) ReadingTheme.BLACK else ReadingTheme.WHITE
 
         ReaderPreferences(
             appTheme = resolvedTheme,
+            readingTheme = resolvedReadingTheme,
             fontSizeSp = prefs[Keys.FONT_SIZE_SP] ?: 18f,
             lineHeightMultiplier = prefs[Keys.LINE_HEIGHT_MULT] ?: 1.55f,
             translatorPreference = TranslatorPreference.fromId(
@@ -83,6 +89,7 @@ class PreferencesRepository(private val context: Context) {
             libraryViewMode = LibraryViewMode.fromId(prefs[Keys.LIBRARY_VIEW_MODE] ?: LibraryViewMode.LIST.id),
             tapTurnPagesEnabled = prefs[Keys.TAP_TURN_PAGES] ?: true,
             hasSeenTapZonesGuide = prefs[Keys.HAS_SEEN_TAP_ZONES_GUIDE] ?: false,
+            hasSeenSelectionAdjustGuide = prefs[Keys.HAS_SEEN_SELECTION_ADJUST_GUIDE] ?: false,
             tapZoneConfig = TapZoneConfig(
                 prevZone = SingleTapZone(
                     xFraction = prefs[Keys.PREV_ZONE_X] ?: TapZoneConfig.defaultPrevZone().xFraction,
@@ -118,6 +125,12 @@ class PreferencesRepository(private val context: Context) {
         context.readerDataStore.edit {
             it[Keys.APP_THEME] = theme.id
             it[Keys.DARK_MODE] = (theme == AppTheme.DARK)
+        }
+    }
+
+    suspend fun setReadingTheme(theme: ReadingTheme) {
+        context.readerDataStore.edit {
+            it[Keys.READING_THEME] = theme.id
         }
     }
 
@@ -193,6 +206,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun resetTapZonesGuide() {
         context.readerDataStore.edit { it[Keys.HAS_SEEN_TAP_ZONES_GUIDE] = false }
+    }
+
+    suspend fun markSelectionAdjustGuideSeen() {
+        context.readerDataStore.edit { it[Keys.HAS_SEEN_SELECTION_ADJUST_GUIDE] = true }
     }
 
     suspend fun setTapZoneConfig(config: TapZoneConfig) {

@@ -1,5 +1,6 @@
 package com.example.ui.reader
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -60,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -78,15 +80,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.data.model.AppTheme
 import com.example.data.model.DocumentFormat
+import com.example.data.model.ReadingTheme
 import com.example.reader.EpubBlockType
 import com.example.reader.SelectionGranularity
 import com.example.reader.TranslatorLaunchResult
@@ -95,24 +99,25 @@ import com.example.reader.TranslatorTarget
 import com.example.ui.components.TranslatorNotInstalledDialog
 import com.example.ui.components.TranslatorSettingsSheet
 import com.example.ui.i18n.LocalFolioStrings
+import com.example.ui.theme.FolioReaderTheme
 import com.example.ui.theme.FoliumMotion
 
-// Matte dark reading filter for PDF bitmaps: #FFFFFF -> #12110F, #000000 -> #E3DFD6
+// Matte black reading filter for PDF bitmaps: #FFFFFF -> #141414, #000000 -> #EAE7E0
 private val MatteDarkPdfMatrix = ColorMatrix(
     floatArrayOf(
-        -0.82f, 0f, 0f, 0f, 227f,
-        0f, -0.81f, 0f, 0f, 223f,
-        0f, 0f, -0.78f, 0f, 214f,
+        -0.84f, 0f, 0f, 0f, 234f,
+        0f, -0.83f, 0f, 0f, 231f,
+        0f, 0f, -0.80f, 0f, 224f,
         0f, 0f, 0f, 1f, 0f
     )
 )
 
-// Matte moss paper tint for white PDF pages: #FFFFFF -> #DFE6D8, #000000 -> #1A251B
-private val MatteMossPdfMatrix = ColorMatrix(
+// Pure AMOLED black reading filter for PDF bitmaps: #FFFFFF -> #000000, #000000 -> #E6E4DF
+private val AmoledPdfMatrix = ColorMatrix(
     floatArrayOf(
-        0.77f, 0f, 0f, 0f, 26f,
-        0f, 0.76f, 0f, 0f, 37f,
-        0f, 0f, 0.74f, 0f, 27f,
+        -0.90f, 0f, 0f, 0f, 230f,
+        0f, -0.89f, 0f, 0f, 228f,
+        0f, 0f, -0.87f, 0f, 223f,
         0f, 0f, 0f, 1f, 0f
     )
 )
@@ -131,6 +136,7 @@ fun ReaderScreen(
     var showTocSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showTranslatorSheet by remember { mutableStateOf(false) }
+    var dismissedSelectionGuideThisSession by remember { mutableStateOf(false) }
     var missingTranslatorPrompt by remember { mutableStateOf<Pair<TranslatorTarget, String>?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -163,7 +169,22 @@ fun ReaderScreen(
     }
 
     val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val view = LocalView.current
 
+    DisposableEffect(prefs.readingTheme, prefs.isDarkMode) {
+        val window = (view.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val lightReaderBars = !prefs.readingTheme.isDark
+        controller?.isAppearanceLightStatusBars = lightReaderBars
+        controller?.isAppearanceLightNavigationBars = lightReaderBars
+        onDispose {
+            val lightAppBars = !prefs.isDarkMode
+            controller?.isAppearanceLightStatusBars = lightAppBars
+            controller?.isAppearanceLightNavigationBars = lightAppBars
+        }
+    }
+
+    FolioReaderTheme(readingTheme = prefs.readingTheme) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -247,17 +268,17 @@ fun ReaderScreen(
                     }
 
                     IconButton(
-                        onClick = { viewModel.cycleAppTheme() },
+                        onClick = { viewModel.cycleReadingTheme() },
                         modifier = Modifier.testTag("reader_dark_mode_button")
                     ) {
-                        val themeIcon = when (prefs.appTheme) {
-                            AppTheme.LIGHT -> FoliumIcons.LightMode
-                            AppTheme.MOSS -> FoliumIcons.Eco
-                            AppTheme.DARK -> FoliumIcons.DarkMode
+                        val themeIcon = when (prefs.readingTheme) {
+                            ReadingTheme.WHITE -> FoliumIcons.LightMode
+                            ReadingTheme.BLACK -> FoliumIcons.DarkMode
+                            ReadingTheme.AMOLED -> FoliumIcons.Contrast
                         }
                         Icon(
                             imageVector = themeIcon,
-                            contentDescription = s.themeName(prefs.appTheme),
+                            contentDescription = s.readingThemeName(prefs.readingTheme),
                             modifier = Modifier.size(21.dp),
                             tint = MaterialTheme.colorScheme.onBackground
                         )
@@ -317,6 +338,8 @@ fun ReaderScreen(
                         translatorPreference = prefs.translatorPreference,
                         onGranularityChange = viewModel::setSelectionGranularity,
                         onExpandLeft = viewModel::expandSelectionLeft,
+                        onShrinkLeft = viewModel::shrinkSelectionLeft,
+                        onShrinkRight = viewModel::shrinkSelectionRight,
                         onExpandRight = viewModel::expandSelectionRight,
                         onTranslate = { target ->
                             handleTranslate(target, currentSelection.selectedText)
@@ -386,8 +409,8 @@ fun ReaderScreen(
                         if (uiState.pdfViewMode == PdfViewMode.PAGE) {
                             PdfPageViewer(
                                 uiState = uiState,
-                                appTheme = prefs.appTheme,
-                                applyDarkFilter = prefs.isDarkMode && prefs.pdfDarkFilter,
+                                readingTheme = prefs.readingTheme,
+                                applyDarkFilter = prefs.readingTheme.isDark && prefs.pdfDarkFilter,
                                 onSwitchToTextSelection = { viewModel.setPdfViewMode(PdfViewMode.TEXT) }
                             )
                         } else {
@@ -395,7 +418,7 @@ fun ReaderScreen(
                                 paragraphs = uiState.pdfPageParagraphs,
                                 fontSizeSp = prefs.fontSizeSp,
                                 lineHeightMultiplier = prefs.lineHeightMultiplier,
-                                isDarkMode = prefs.isDarkMode,
+                                isDarkMode = prefs.readingTheme.isDark,
                                 annotationsInUnit = annotationsInUnit,
                                 activeSelection = uiState.activeSelection,
                                 onTapWord = { blockIdx, text, offset ->
@@ -455,7 +478,7 @@ fun ReaderScreen(
                                             blockType = block.type,
                                             fontSizeSp = prefs.fontSizeSp,
                                             lineHeightMultiplier = prefs.lineHeightMultiplier,
-                                            isDarkMode = prefs.isDarkMode,
+                                            isDarkMode = prefs.readingTheme.isDark,
                                             annotationsInUnit = annotationsInUnit,
                                             activeSelection = uiState.activeSelection,
                                             onTapWord = { offset ->
@@ -588,8 +611,7 @@ fun ReaderScreen(
             isFavorite = book?.isFavorite == true,
             availability = availability,
             onToggleFavorite = viewModel::toggleFavorite,
-            onSelectLanguage = viewModel::setAppLanguage,
-            onSelectTheme = viewModel::setAppTheme,
+            onSelectReadingTheme = viewModel::setReadingTheme,
             onTogglePdfDarkFilter = viewModel::setPdfDarkFilter,
             onToggleTapTurnPages = viewModel::setTapTurnPagesEnabled,
             onTransparencyChange = viewModel::setTapZoneTransparency,
@@ -650,6 +672,23 @@ fun ReaderScreen(
             },
             onDismiss = { missingTranslatorPrompt = null }
         )
+    }
+
+    // One-time (or until "Don't remind me again") pop-up explaining Start/End selection buttons
+    if (uiState.activeSelection?.let { it.blockIndex >= 0 } == true &&
+        !prefs.hasSeenSelectionAdjustGuide &&
+        !dismissedSelectionGuideThisSession &&
+        !uiState.showAnnotationEditor
+    ) {
+        SelectionAdjustGuideDialog(
+            onDismiss = { dontRemindAgain ->
+                dismissedSelectionGuideThisSession = true
+                if (dontRemindAgain) {
+                    viewModel.markSelectionAdjustGuideSeen()
+                }
+            }
+        )
+    }
     }
 }
 
@@ -712,7 +751,7 @@ private fun CbzPageViewer(uiState: ReaderUiState) {
 @Composable
 private fun PdfPageViewer(
     uiState: ReaderUiState,
-    appTheme: AppTheme,
+    readingTheme: ReadingTheme,
     applyDarkFilter: Boolean,
     onSwitchToTextSelection: () -> Unit
 ) {
@@ -752,8 +791,9 @@ private fun PdfPageViewer(
             )
         } else if (bitmap != null) {
             val activePdfFilter = when {
-                applyDarkFilter -> ColorFilter.colorMatrix(MatteDarkPdfMatrix)
-                appTheme == AppTheme.MOSS -> ColorFilter.colorMatrix(MatteMossPdfMatrix)
+                !applyDarkFilter -> null
+                readingTheme == ReadingTheme.AMOLED -> ColorFilter.colorMatrix(AmoledPdfMatrix)
+                readingTheme == ReadingTheme.BLACK -> ColorFilter.colorMatrix(MatteDarkPdfMatrix)
                 else -> null
             }
             Image(

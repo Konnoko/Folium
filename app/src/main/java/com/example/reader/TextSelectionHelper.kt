@@ -22,12 +22,23 @@ data class ActiveTextSelection(
             val safeEnd = (range.last + 1).coerceIn(safeStart, fullBlockText.length)
             return fullBlockText.substring(safeStart, safeEnd).trim()
         }
+
+    val wordCount: Int
+        get() = TextSelectionHelper.countWords(selectedText)
 }
 
 object TextSelectionHelper {
 
     private fun isWordChar(ch: Char): Boolean {
         return ch.isLetterOrDigit() || ch == '\'' || ch == '’' || ch == '-'
+    }
+
+    fun countWords(selectedText: String): Int {
+        val trimmed = selectedText.trim()
+        if (trimmed.isEmpty()) return 0
+        return trimmed.split(Regex("\\s+")).count { token ->
+            token.any { isWordChar(it) }
+        }.let { if (it == 0) 1 else it }
     }
 
     fun extractWordRange(text: String, offset: Int): IntRange? {
@@ -106,26 +117,98 @@ object TextSelectionHelper {
     }
 
     fun expandByOneWordLeft(text: String, range: IntRange): IntRange {
-        var cursor = range.first - 1
+        if (text.isEmpty() || range.isEmpty()) return range
+        val safeStart = range.first.coerceIn(0, text.lastIndex)
+        val safeEnd = range.last.coerceIn(safeStart, text.lastIndex)
+        var cursor = safeStart - 1
         while (cursor >= 0 && !isWordChar(text[cursor])) {
             cursor--
         }
-        if (cursor < 0) return range
+        if (cursor < 0) return safeStart..safeEnd
         while (cursor > 0 && isWordChar(text[cursor - 1])) {
             cursor--
         }
-        return cursor..range.last
+        return cursor..safeEnd
     }
 
     fun expandByOneWordRight(text: String, range: IntRange): IntRange {
-        var cursor = range.last + 1
+        if (text.isEmpty() || range.isEmpty()) return range
+        val safeStart = range.first.coerceIn(0, text.lastIndex)
+        val safeEnd = range.last.coerceIn(safeStart, text.lastIndex)
+        var cursor = safeEnd + 1
         while (cursor < text.length && !isWordChar(text[cursor])) {
             cursor++
         }
-        if (cursor >= text.length) return range
+        if (cursor >= text.length) return safeStart..safeEnd
         while (cursor < text.lastIndex && isWordChar(text[cursor + 1])) {
             cursor++
         }
-        return range.first..cursor
+        return safeStart..cursor
+    }
+
+    fun shrinkByOneWordLeft(text: String, range: IntRange): IntRange {
+        if (text.isEmpty() || range.isEmpty()) return range
+        val safeStart = range.first.coerceIn(0, text.lastIndex)
+        val safeEnd = range.last.coerceIn(safeStart, text.lastIndex)
+        var cursor = safeStart
+        // Skip any leading punctuation/whitespace
+        while (cursor <= safeEnd && !isWordChar(text[cursor])) {
+            cursor++
+        }
+        // Skip the first word itself
+        while (cursor <= safeEnd && isWordChar(text[cursor])) {
+            cursor++
+        }
+        // Skip separators until the start of the second word
+        while (cursor <= safeEnd && !isWordChar(text[cursor])) {
+            cursor++
+        }
+        return if (cursor <= safeEnd) cursor..safeEnd else safeStart..safeEnd
+    }
+
+    fun shrinkByOneWordRight(text: String, range: IntRange): IntRange {
+        if (text.isEmpty() || range.isEmpty()) return range
+        val safeStart = range.first.coerceIn(0, text.lastIndex)
+        val safeEnd = range.last.coerceIn(safeStart, text.lastIndex)
+        var cursor = safeEnd
+        // Skip any trailing punctuation/whitespace
+        while (cursor >= safeStart && !isWordChar(text[cursor])) {
+            cursor--
+        }
+        // Skip the last word itself
+        while (cursor >= safeStart && isWordChar(text[cursor])) {
+            cursor--
+        }
+        // Skip separators until the end of the previous word
+        while (cursor >= safeStart && !isWordChar(text[cursor])) {
+            cursor--
+        }
+        return if (cursor >= safeStart) safeStart..cursor else safeStart..safeEnd
+    }
+
+    fun canExpandLeft(text: String, range: IntRange): Boolean {
+        if (text.isEmpty() || range.isEmpty()) return false
+        val safeStart = range.first.coerceIn(0, text.lastIndex)
+        return expandByOneWordLeft(text, range).first < safeStart
+    }
+
+    fun canExpandRight(text: String, range: IntRange): Boolean {
+        if (text.isEmpty() || range.isEmpty()) return false
+        val safeStart = range.first.coerceIn(0, text.lastIndex)
+        val safeEnd = range.last.coerceIn(safeStart, text.lastIndex)
+        return expandByOneWordRight(text, range).last > safeEnd
+    }
+
+    fun canShrinkLeft(text: String, range: IntRange): Boolean {
+        if (text.isEmpty() || range.isEmpty()) return false
+        val safeStart = range.first.coerceIn(0, text.lastIndex)
+        return shrinkByOneWordLeft(text, range).first > safeStart
+    }
+
+    fun canShrinkRight(text: String, range: IntRange): Boolean {
+        if (text.isEmpty() || range.isEmpty()) return false
+        val safeStart = range.first.coerceIn(0, text.lastIndex)
+        val safeEnd = range.last.coerceIn(safeStart, text.lastIndex)
+        return shrinkByOneWordRight(text, range).last < safeEnd
     }
 }

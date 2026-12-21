@@ -74,6 +74,20 @@ enum class AppTheme(val id: String) {
     }
 }
 
+enum class ReadingTheme(val id: String) {
+    WHITE("white"),
+    BLACK("black"),
+    AMOLED("amoled");
+
+    val isDark: Boolean
+        get() = this != WHITE
+
+    companion object {
+        fun fromId(id: String): ReadingTheme =
+            entries.firstOrNull { it.id == id } ?: WHITE
+    }
+}
+
 enum class LibrarySection(val id: String) {
     BOOKS("BOOKS"),
     MANGA("MANGA");
@@ -144,6 +158,7 @@ data class TapZoneConfig(
 
 data class ReaderPreferences(
     val appTheme: AppTheme = AppTheme.LIGHT,
+    val readingTheme: ReadingTheme = ReadingTheme.WHITE,
     val fontSizeSp: Float = 18f,
     val lineHeightMultiplier: Float = 1.55f,
     val translatorPreference: TranslatorPreference = TranslatorPreference.ASK,
@@ -152,6 +167,7 @@ data class ReaderPreferences(
     val libraryViewMode: LibraryViewMode = LibraryViewMode.LIST,
     val tapTurnPagesEnabled: Boolean = true,
     val hasSeenTapZonesGuide: Boolean = false,
+    val hasSeenSelectionAdjustGuide: Boolean = false,
     val tapZoneConfig: TapZoneConfig = TapZoneConfig(),
     val autoScanFoliumFolder: Boolean = true,
     val foliumFolderUri: String? = null,

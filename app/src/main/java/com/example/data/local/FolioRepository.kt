@@ -35,7 +35,7 @@ class FolioRepository(
     private val seedMutex = Mutex()
 
     private companion object {
-        const val CURRENT_STARTER_VERSION = 7
+        const val CURRENT_STARTER_VERSION = 8
         const val STARTER_FILE_NAME = "starter_folium_showcase.epub"
     }
 

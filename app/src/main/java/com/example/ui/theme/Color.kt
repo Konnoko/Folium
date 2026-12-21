@@ -38,6 +38,36 @@ val MossOutline = Color(0xFFB3BEA8)
 val MossDivider = Color(0xFFC3CEB8)
 val MossError = Color(0xFF8B2E2E)
 
+// Reader Theme: White ("Blanco")
+val ReaderWhiteBg = Color(0xFFFFFFFF)
+val ReaderWhiteCard = Color(0xFFF3F3F3)
+val ReaderWhiteContainer = Color(0xFFF7F7F7)
+val ReaderWhiteContainerHigh = Color(0xFFEBEBEB)
+val ReaderWhiteInk = Color(0xFF121212)
+val ReaderWhiteMuted = Color(0xFF5A5A5A)
+val ReaderWhiteOutline = Color(0xFFD5D5D5)
+val ReaderWhiteDivider = Color(0xFFE6E6E6)
+
+// Reader Theme: Black ("Negro")
+val ReaderBlackBg = Color(0xFF141414)
+val ReaderBlackCard = Color(0xFF1E1E1E)
+val ReaderBlackContainer = Color(0xFF1A1A1A)
+val ReaderBlackContainerHigh = Color(0xFF262626)
+val ReaderBlackInk = Color(0xFFEAE7E0)
+val ReaderBlackMuted = Color(0xFFA09C94)
+val ReaderBlackOutline = Color(0xFF33322F)
+val ReaderBlackDivider = Color(0xFF272624)
+
+// Reader Theme: AMOLED (Pure True Black #000000)
+val ReaderAmoledBg = Color(0xFF000000)
+val ReaderAmoledCard = Color(0xFF0D0D0D)
+val ReaderAmoledContainer = Color(0xFF0A0A0A)
+val ReaderAmoledContainerHigh = Color(0xFF161616)
+val ReaderAmoledInk = Color(0xFFE6E4DF)
+val ReaderAmoledMuted = Color(0xFF8F8D88)
+val ReaderAmoledOutline = Color(0xFF262626)
+val ReaderAmoledDivider = Color(0xFF1B1B1B)
+
 // Matte editorial highlight tints
 enum class HighlightTone(
     val id: String,

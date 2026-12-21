@@ -14,6 +14,7 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.BookEntity
 import com.example.data.model.DocumentFormat
 import com.example.data.model.ReaderPreferences
+import com.example.data.model.ReadingTheme
 import com.example.data.model.TapZoneConfig
 import com.example.data.model.TranslatorPreference
 import com.example.reader.ActiveTextSelection
@@ -306,6 +307,7 @@ class ReaderViewModel(
     fun expandSelectionLeft() {
         val sel = _state.value.activeSelection ?: return
         val newRange = TextSelectionHelper.expandByOneWordLeft(sel.fullBlockText, sel.range)
+        if (newRange == sel.range) return
         _state.value = _state.value.copy(
             activeSelection = sel.copy(range = newRange, granularity = SelectionGranularity.CUSTOM)
         )
@@ -314,6 +316,25 @@ class ReaderViewModel(
     fun expandSelectionRight() {
         val sel = _state.value.activeSelection ?: return
         val newRange = TextSelectionHelper.expandByOneWordRight(sel.fullBlockText, sel.range)
+        if (newRange == sel.range) return
+        _state.value = _state.value.copy(
+            activeSelection = sel.copy(range = newRange, granularity = SelectionGranularity.CUSTOM)
+        )
+    }
+
+    fun shrinkSelectionLeft() {
+        val sel = _state.value.activeSelection ?: return
+        val newRange = TextSelectionHelper.shrinkByOneWordLeft(sel.fullBlockText, sel.range)
+        if (newRange == sel.range) return
+        _state.value = _state.value.copy(
+            activeSelection = sel.copy(range = newRange, granularity = SelectionGranularity.CUSTOM)
+        )
+    }
+
+    fun shrinkSelectionRight() {
+        val sel = _state.value.activeSelection ?: return
+        val newRange = TextSelectionHelper.shrinkByOneWordRight(sel.fullBlockText, sel.range)
+        if (newRange == sel.range) return
         _state.value = _state.value.copy(
             activeSelection = sel.copy(range = newRange, granularity = SelectionGranularity.CUSTOM)
         )
@@ -472,6 +493,21 @@ class ReaderViewModel(
         setAppTheme(next)
     }
 
+    fun setReadingTheme(theme: ReadingTheme) {
+        viewModelScope.launch {
+            preferencesRepository.setReadingTheme(theme)
+        }
+    }
+
+    fun cycleReadingTheme() {
+        val next = when (preferences.value.readingTheme) {
+            ReadingTheme.WHITE -> ReadingTheme.BLACK
+            ReadingTheme.BLACK -> ReadingTheme.AMOLED
+            ReadingTheme.AMOLED -> ReadingTheme.WHITE
+        }
+        setReadingTheme(next)
+    }
+
     fun setPdfDarkFilter(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setPdfDarkFilter(enabled)
@@ -524,6 +560,12 @@ class ReaderViewModel(
     fun resetTapZonesGuide() {
         viewModelScope.launch {
             preferencesRepository.resetTapZonesGuide()
+        }
+    }
+
+    fun markSelectionAdjustGuideSeen() {
+        viewModelScope.launch {
+            preferencesRepository.markSelectionAdjustGuideSeen()
         }
     }
 

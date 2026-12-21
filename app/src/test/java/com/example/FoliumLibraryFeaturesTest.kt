@@ -26,7 +26,35 @@ class FoliumLibraryFeaturesTest {
     fun `defaults show onboarding once and enable startup Folium scan`() {
         val prefs = ReaderPreferences()
         assertFalse(prefs.hasCompletedOnboarding)
+        assertFalse(prefs.hasSeenSelectionAdjustGuide)
         assertTrue(prefs.autoScanFoliumFolder)
+    }
+
+    @Test
+    fun `interactive guide documents Start and End selection controls in EN and ES`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val enFile = File(context.cacheDir, "test_guide_en.epub")
+        val esFile = File(context.cacheDir, "test_guide_es.epub")
+        try {
+            com.example.reader.StarterDocumentsGenerator.createFoliumShowcaseEpub(enFile, AppLanguage.EN)
+            com.example.reader.StarterDocumentsGenerator.createFoliumShowcaseEpub(esFile, AppLanguage.ES)
+
+            val enCh1 = java.util.zip.ZipFile(enFile).use { zip ->
+                zip.getInputStream(zip.getEntry("OEBPS/chapter1.xhtml")).bufferedReader().readText()
+            }
+            val esCh1 = java.util.zip.ZipFile(esFile).use { zip ->
+                zip.getInputStream(zip.getEntry("OEBPS/chapter1.xhtml")).bufferedReader().readText()
+            }
+
+            assertTrue(enCh1.contains("How Start and End work"))
+            assertTrue(enCh1.contains("AMOLED") || java.util.zip.ZipFile(enFile).use { zip ->
+                zip.getInputStream(zip.getEntry("OEBPS/chapter3.xhtml")).bufferedReader().readText().contains("AMOLED")
+            })
+            assertTrue(esCh1.contains("Cómo funcionan Inicio y Fin"))
+        } finally {
+            enFile.delete()
+            esFile.delete()
+        }
     }
 
     @Test

@@ -48,7 +48,8 @@ object StarterDocumentsGenerator {
             <p>Welcome to Folium. Tap any single word such as serenity or perspective to highlight it instantly without interrupting your flow.</p>
             <p>Double-tap any line in this paragraph to select the full sentence. Then drag the upward left handle or the downward right handle to adjust the exact range without covering the text.</p>
             <blockquote>Move and resize each edge tap zone independently (even partially off the edge), pick Rectangle, Rounded, or Pill shapes, and adjust their transparency from 0% to 100%.</blockquote>
-            <p>On the bottom bar, you can also switch between Word and Sentence, expand one word left or right, copy to clipboard, or save a margin note.</p>
+            <p>On the bottom selection bar, switch between Word and Sentence, check the live word count, and fine-tune both edges with Start (+ / −) and End (− / +).</p>
+            <p>How Start and End work: Start + adds the previous word on the left, while Start − removes the first selected word. End − removes the last selected word, while End + adds the next word on the right. If a button looks dimmed, you have reached the paragraph edge or only one word remains.</p>
             """.trimIndent()
         } else {
             """
@@ -56,7 +57,8 @@ object StarterDocumentsGenerator {
             <p>Bienvenido a Folium. Toca una sola palabra como serenidad o perspectiva para seleccionarla al instante sin perder el hilo de la lectura.</p>
             <p>Haz doble toque sobre cualquier línea de este párrafo para seleccionar la frase completa. Después, arrastra el agarrador izquierdo hacia arriba o el agarrador derecho hacia abajo para ajustar el fragmento sin tapar el texto.</p>
             <blockquote>Mueve y redimensiona cada zona táctil por separado (incluso parcialmente fuera del borde), elige su forma (Rectángulo, Redondeado o Cápsula) y ajusta su transparencia entre 0% y 100%.</blockquote>
-            <p>En la barra inferior también puedes alternar entre Palabra y Frase entera, ampliar un término a izquierda o derecha, copiarlo al portapapeles o guardar una nota.</p>
+            <p>En la barra inferior de selección puedes alternar entre Palabra y Frase entera, ver el contador de palabras y ajustar ambos bordes con Inicio (+ / −) y Fin (− / +).</p>
+            <p>Cómo funcionan Inicio y Fin: Inicio + añade la palabra anterior a la izquierda e Inicio − quita la primera palabra seleccionada. Fin − quita la última palabra seleccionada y Fin + añade la palabra siguiente a la derecha. Si un botón se ve atenuado, ya llegaste al borde del párrafo o queda una sola palabra.</p>
             """.trimIndent()
         }
 
@@ -85,16 +87,16 @@ object StarterDocumentsGenerator {
             <h1>$ch3Title</h1>
             <p>Select any passage in this chapter and tap Annotate. Choose from four matte highlight tones — Graphite, Sand, Sage, or Clay — and write your own reflection.</p>
             <p>In the main library, tap the Notes filter to browse every saved quote in a clean vertical feed with the book title underneath. Tapping any note takes you straight to that exact page or chapter.</p>
-            <blockquote>Comfortable reading at any hour: switch between Matte Light, Moss Green, and Matte Obsidian themes from the top bar or Settings.</blockquote>
-            <p>Open typography settings at the top right to resize text (A- / A+) and tune line spacing to tight, medium, or wide.</p>
+            <blockquote>Comfortable reading at any hour: switch between White, Black, and AMOLED reading themes from the top bar or Reading settings.</blockquote>
+            <p>Open Reading settings at the top right to resize text (A- / A+), tune line spacing, pick your default translator, add the book to favorites, and adjust reading gestures at the bottom.</p>
             """.trimIndent()
         } else {
             """
             <h1>$ch3Title</h1>
             <p>Selecciona cualquier fragmento de este capítulo y pulsa Anotar. Puedes elegir entre cuatro tonos de subrayado mate — Grafito, Arena, Salvia o Arcilla — y añadir tu propia reflexión.</p>
             <p>En la biblioteca principal, abre la pestaña Notas para ver todas tus citas en vertical junto al título del libro debajo; al tocar una nota irás directo a esa página o capítulo exacto.</p>
-            <blockquote>Lectura cómoda a cualquier hora: alterna entre Claro mate, Verde musgo y Obsidiana oscura desde el icono superior o desde Ajustes.</blockquote>
-            <p>Abre los ajustes tipográficos arriba a la derecha para ajustar el tamaño de letra (A- / A+) y elegir un interlineado compacto, medio o amplio.</p>
+            <blockquote>Lectura cómoda a cualquier hora: alterna entre los temas de lectura Blanco, Negro y AMOLED desde el icono superior o desde los ajustes de lectura.</blockquote>
+            <p>Abre los ajustes de lectura arriba a la derecha para ajustar el tamaño de letra (A- / A+), el interlineado, tu traductor predeterminado, añadir el libro a favoritos y configurar los gestos al final.</p>
             """.trimIndent()
         }
 

@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppTheme
+import com.example.data.model.ReadingTheme
 
 private val MatteLightColorScheme = lightColorScheme(
     primary = MatteBlackInk,
@@ -133,6 +134,84 @@ private fun animatedScheme(target: ColorScheme): ColorScheme {
     )
 }
 
+private val ReaderWhiteColorScheme = lightColorScheme(
+    primary = ReaderWhiteInk,
+    onPrimary = ReaderWhiteBg,
+    primaryContainer = ReaderWhiteContainerHigh,
+    onPrimaryContainer = ReaderWhiteInk,
+    secondary = ReaderWhiteInk,
+    onSecondary = ReaderWhiteBg,
+    secondaryContainer = ReaderWhiteCard,
+    onSecondaryContainer = ReaderWhiteInk,
+    tertiary = ReaderWhiteMuted,
+    onTertiary = ReaderWhiteBg,
+    background = ReaderWhiteBg,
+    onBackground = ReaderWhiteInk,
+    surface = ReaderWhiteBg,
+    onSurface = ReaderWhiteInk,
+    surfaceVariant = ReaderWhiteCard,
+    onSurfaceVariant = ReaderWhiteMuted,
+    surfaceContainer = ReaderWhiteContainer,
+    surfaceContainerHigh = ReaderWhiteContainerHigh,
+    surfaceContainerLow = ReaderWhiteBg,
+    outline = ReaderWhiteOutline,
+    outlineVariant = ReaderWhiteDivider,
+    error = MatteLightError,
+    onError = ReaderWhiteBg
+)
+
+private val ReaderBlackColorScheme = darkColorScheme(
+    primary = ReaderBlackInk,
+    onPrimary = ReaderBlackBg,
+    primaryContainer = ReaderBlackContainerHigh,
+    onPrimaryContainer = ReaderBlackInk,
+    secondary = MatteStone,
+    onSecondary = ReaderBlackBg,
+    secondaryContainer = ReaderBlackCard,
+    onSecondaryContainer = ReaderBlackInk,
+    tertiary = ReaderBlackMuted,
+    onTertiary = ReaderBlackBg,
+    background = ReaderBlackBg,
+    onBackground = ReaderBlackInk,
+    surface = ReaderBlackBg,
+    onSurface = ReaderBlackInk,
+    surfaceVariant = ReaderBlackCard,
+    onSurfaceVariant = ReaderBlackMuted,
+    surfaceContainer = ReaderBlackContainer,
+    surfaceContainerHigh = ReaderBlackContainerHigh,
+    surfaceContainerLow = ReaderBlackBg,
+    outline = ReaderBlackOutline,
+    outlineVariant = ReaderBlackDivider,
+    error = MatteDarkError,
+    onError = ReaderBlackBg
+)
+
+private val ReaderAmoledColorScheme = darkColorScheme(
+    primary = ReaderAmoledInk,
+    onPrimary = ReaderAmoledBg,
+    primaryContainer = ReaderAmoledContainerHigh,
+    onPrimaryContainer = ReaderAmoledInk,
+    secondary = MatteStone,
+    onSecondary = ReaderAmoledBg,
+    secondaryContainer = ReaderAmoledCard,
+    onSecondaryContainer = ReaderAmoledInk,
+    tertiary = ReaderAmoledMuted,
+    onTertiary = ReaderAmoledBg,
+    background = ReaderAmoledBg,
+    onBackground = ReaderAmoledInk,
+    surface = ReaderAmoledBg,
+    onSurface = ReaderAmoledInk,
+    surfaceVariant = ReaderAmoledCard,
+    onSurfaceVariant = ReaderAmoledMuted,
+    surfaceContainer = ReaderAmoledContainer,
+    surfaceContainerHigh = ReaderAmoledContainerHigh,
+    surfaceContainerLow = ReaderAmoledBg,
+    outline = ReaderAmoledOutline,
+    outlineVariant = ReaderAmoledDivider,
+    error = MatteDarkError,
+    onError = ReaderAmoledBg
+)
+
 @Composable
 fun FolioTheme(
     appTheme: AppTheme = AppTheme.LIGHT,
@@ -142,6 +221,24 @@ fun FolioTheme(
         AppTheme.LIGHT -> MatteLightColorScheme
         AppTheme.MOSS -> MatteMossColorScheme
         AppTheme.DARK -> MatteDarkColorScheme
+    }
+    MaterialTheme(
+        colorScheme = animatedScheme(targetScheme),
+        typography = AppTypography,
+        shapes = FolioShapes,
+        content = content
+    )
+}
+
+@Composable
+fun FolioReaderTheme(
+    readingTheme: ReadingTheme = ReadingTheme.WHITE,
+    content: @Composable () -> Unit
+) {
+    val targetScheme = when (readingTheme) {
+        ReadingTheme.WHITE -> ReaderWhiteColorScheme
+        ReadingTheme.BLACK -> ReaderBlackColorScheme
+        ReadingTheme.AMOLED -> ReaderAmoledColorScheme
     }
     MaterialTheme(
         colorScheme = animatedScheme(targetScheme),

@@ -3,6 +3,7 @@ package com.example.ui.reader
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -39,11 +40,15 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -63,6 +68,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -93,6 +99,7 @@ import kotlin.math.roundToInt
 import com.example.data.model.AnnotationEntity
 import com.example.data.model.AppLanguage
 import com.example.data.model.ReaderPreferences
+import com.example.data.model.ReadingTheme
 import com.example.data.model.SingleTapZone
 import com.example.data.model.TapZoneConfig
 import com.example.data.model.TapZoneShape
@@ -100,11 +107,15 @@ import com.example.data.model.TranslatorPreference
 import com.example.reader.ActiveTextSelection
 import com.example.reader.EpubBlockType
 import com.example.reader.SelectionGranularity
+import com.example.reader.TextSelectionHelper
 import com.example.reader.TranslatorAvailability
 import com.example.reader.TranslatorTarget
 import com.example.ui.i18n.LocalFolioStrings
 import com.example.ui.theme.HighlightTone
 import com.example.ui.theme.NewsreaderFontFamily
+import com.example.ui.theme.ReaderAmoledBg
+import com.example.ui.theme.ReaderBlackBg
+import com.example.ui.theme.ReaderWhiteBg
 
 @Composable
 fun SelectableReaderParagraph(
@@ -431,6 +442,8 @@ fun SelectionActionDock(
     translatorPreference: TranslatorPreference,
     onGranularityChange: (SelectionGranularity) -> Unit,
     onExpandLeft: () -> Unit,
+    onShrinkLeft: () -> Unit,
+    onShrinkRight: () -> Unit,
     onExpandRight: () -> Unit,
     onTranslate: (TranslatorTarget) -> Unit,
     onAnnotate: () -> Unit,
@@ -439,6 +452,19 @@ fun SelectionActionDock(
     modifier: Modifier = Modifier
 ) {
     val s = LocalFolioStrings.current
+    val canExpandLeft = remember(selection.fullBlockText, selection.range) {
+        TextSelectionHelper.canExpandLeft(selection.fullBlockText, selection.range)
+    }
+    val canShrinkLeft = remember(selection.fullBlockText, selection.range) {
+        TextSelectionHelper.canShrinkLeft(selection.fullBlockText, selection.range)
+    }
+    val canShrinkRight = remember(selection.fullBlockText, selection.range) {
+        TextSelectionHelper.canShrinkRight(selection.fullBlockText, selection.range)
+    }
+    val canExpandRight = remember(selection.fullBlockText, selection.range) {
+        TextSelectionHelper.canExpandRight(selection.fullBlockText, selection.range)
+    }
+    val wordCount = remember(selection.selectedText) { selection.wordCount }
 
     Surface(
         modifier = modifier
@@ -455,20 +481,31 @@ fun SelectionActionDock(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Selected text header + close
+            // Selected text header + word count badge + close
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "«${selection.selectedText}»",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "«${selection.selectedText}»",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (wordCount > 0) {
+                        Text(
+                            text = s.selectionWordCount(wordCount),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier.testTag("close_selection_dock_button")
@@ -481,12 +518,10 @@ fun SelectionActionDock(
                 }
             }
 
-            // Granularity switcher: Word vs Full Sentence + expand left/right
+            // Granularity switcher + symmetrical Start/End edge adjusters
             if (selection.blockIndex >= 0) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -502,48 +537,86 @@ fun SelectionActionDock(
                         onClick = { onGranularityChange(SelectionGranularity.SENTENCE) },
                         modifier = Modifier.testTag("select_sentence_pill")
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Surface(
+                }
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(MaterialTheme.shapes.small)
-                            .clickable(onClick = onExpandLeft)
-                            .testTag("expand_left_button"),
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // Start edge: + adds previous word, - drops first word
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                                contentDescription = s.expandWord,
-                                modifier = Modifier.size(16.dp)
+                            Text(
+                                text = s.selectionStartLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 6.dp)
                             )
-                            Text(s.expandWord, style = MaterialTheme.typography.labelSmall)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SelectionStepButton(
+                                    icon = FoliumIcons.Add,
+                                    contentDescription = s.expandStartDesc,
+                                    enabled = canExpandLeft,
+                                    onClick = onExpandLeft,
+                                    modifier = Modifier.testTag("expand_left_button")
+                                )
+                                SelectionStepButton(
+                                    icon = FoliumIcons.Remove,
+                                    contentDescription = s.shrinkStartDesc,
+                                    enabled = canShrinkLeft,
+                                    onClick = onShrinkLeft,
+                                    modifier = Modifier.testTag("shrink_left_button")
+                                )
+                            }
                         }
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(MaterialTheme.shapes.small)
-                            .clickable(onClick = onExpandRight)
-                            .testTag("expand_right_button"),
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
+
+                        VerticalDivider(
+                            modifier = Modifier
+                                .height(28.dp)
+                                .padding(horizontal = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+
+                        // End edge: - drops last word, + adds next word
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(s.expandWord, style = MaterialTheme.typography.labelSmall)
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                contentDescription = s.expandWord,
-                                modifier = Modifier.size(16.dp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SelectionStepButton(
+                                    icon = FoliumIcons.Remove,
+                                    contentDescription = s.shrinkEndDesc,
+                                    enabled = canShrinkRight,
+                                    onClick = onShrinkRight,
+                                    modifier = Modifier.testTag("shrink_right_button")
+                                )
+                                SelectionStepButton(
+                                    icon = FoliumIcons.Add,
+                                    contentDescription = s.expandEndDesc,
+                                    enabled = canExpandRight,
+                                    onClick = onExpandRight,
+                                    modifier = Modifier.testTag("expand_right_button")
+                                )
+                            }
+                            Text(
+                                text = s.selectionEndLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 6.dp)
                             )
                         }
                     }
@@ -615,6 +688,41 @@ fun SelectionActionDock(
                     icon = FoliumIcons.ContentCopy,
                     onClick = onCopy,
                     modifier = Modifier.testTag("copy_selection_button")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionStepButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.32f),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.size(30.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
@@ -1107,6 +1215,81 @@ fun TocSheet(
     }
 }
 
+@Composable
+private fun ReadingThemeSelector(
+    currentTheme: ReadingTheme,
+    onSelectTheme: (ReadingTheme) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val s = LocalFolioStrings.current
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = s.themeLabel,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ReadingTheme.entries.forEach { theme ->
+                val isSelected = theme == currentTheme
+                val swatch = when (theme) {
+                    ReadingTheme.WHITE -> ReaderWhiteBg
+                    ReadingTheme.BLACK -> ReaderBlackBg
+                    ReadingTheme.AMOLED -> ReaderAmoledBg
+                }
+                val swatchBorder = when (theme) {
+                    ReadingTheme.WHITE -> Color(0xFFCCCCCC)
+                    ReadingTheme.BLACK -> Color(0xFF4F4D47)
+                    ReadingTheme.AMOLED -> Color(0xFF555555)
+                }
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("reading_theme_option_${theme.id}")
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable { onSelectTheme(theme) },
+                    shape = MaterialTheme.shapes.small,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(13.dp)
+                                .clip(CircleShape)
+                                .background(swatch)
+                                .border(1.dp, swatchBorder, CircleShape)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = s.readingThemeName(theme),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderSettingsSheet(
@@ -1116,8 +1299,7 @@ fun ReaderSettingsSheet(
     isFavorite: Boolean,
     availability: TranslatorAvailability,
     onToggleFavorite: () -> Unit,
-    onSelectLanguage: (AppLanguage) -> Unit,
-    onSelectTheme: (com.example.data.model.AppTheme) -> Unit,
+    onSelectReadingTheme: (ReadingTheme) -> Unit,
     onTogglePdfDarkFilter: (Boolean) -> Unit,
     onToggleTapTurnPages: (Boolean) -> Unit,
     onTransparencyChange: (Float) -> Unit,
@@ -1143,107 +1325,9 @@ fun ReaderSettingsSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(s.readingSettingsTitle, style = MaterialTheme.typography.titleLarge)
-
-                Surface(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("reader_favorite_pill")
-                        .clip(MaterialTheme.shapes.small)
-                        .clickable(onClick = onToggleFavorite),
-                    shape = MaterialTheme.shapes.small,
-                    color = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = if (isFavorite) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = s.favoriteLabel,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(s.languageLabel, style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppLanguage.entries.forEach { lang ->
-                        GranularityPill(
-                            label = lang.label,
-                            selected = lang == preferences.appLanguage,
-                            onClick = { onSelectLanguage(lang) }
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            com.example.ui.components.MatteThemeSelector(
-                currentTheme = preferences.appTheme,
-                onSelectTheme = onSelectTheme
-            )
-
-            if (isPdf) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(s.pdfDarkFilterTitle, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            s.pdfDarkFilterSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = preferences.pdfDarkFilter,
-                        onCheckedChange = onTogglePdfDarkFilter,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                            checkedTrackColor = MaterialTheme.colorScheme.primary
-                        )
-                    )
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            com.example.ui.components.MatteGesturesSection(
-                tapTurnPagesEnabled = preferences.tapTurnPagesEnabled,
-                transparencyPercent = preferences.tapZoneConfig.transparencyPercent,
-                onToggleTapTurnPages = onToggleTapTurnPages,
-                onTransparencyChange = onTransparencyChange,
-                onShowTapZonesHint = onShowTapZonesGuide
-            )
+            Text(s.readingSettingsTitle, style = MaterialTheme.typography.titleLarge)
 
             if (!isCbz) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
                 // Font size controls
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1316,12 +1400,11 @@ fun ReaderSettingsSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Translator preference summary row
+            // Default translator summary row
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
                     .clip(MaterialTheme.shapes.medium)
                     .clickable(onClick = onOpenTranslatorPicker),
                 shape = MaterialTheme.shapes.medium,
@@ -1354,6 +1437,96 @@ fun ReaderSettingsSheet(
                     )
                 }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Reading theme: White / Black / AMOLED
+            ReadingThemeSelector(
+                currentTheme = preferences.readingTheme,
+                onSelectTheme = onSelectReadingTheme
+            )
+
+            if (isPdf) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(s.pdfDarkFilterTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            s.pdfDarkFilterSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.pdfDarkFilter,
+                        onCheckedChange = onTogglePdfDarkFilter,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary
+                        )
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Favorite book card row
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("reader_favorite_pill")
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(onClick = onToggleFavorite),
+                shape = MaterialTheme.shapes.medium,
+                color = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = if (isFavorite) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(
+                    1.dp,
+                    if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isFavorite) s.bookInFavorites else s.addBookToFavorites,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        if (isFavorite) {
+                            Text(
+                                text = s.removeFromFavorites,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Reading gestures at the end
+            com.example.ui.components.MatteGesturesSection(
+                tapTurnPagesEnabled = preferences.tapTurnPagesEnabled,
+                transparencyPercent = preferences.tapZoneConfig.transparencyPercent,
+                onToggleTapTurnPages = onToggleTapTurnPages,
+                onTransparencyChange = onTransparencyChange,
+                onShowTapZonesHint = onShowTapZonesGuide
+            )
         }
     }
 }
@@ -1837,3 +2010,167 @@ private fun TapZoneResizeKnob(modifier: Modifier = Modifier) {
         }
     }
 }
+
+@Composable
+fun SelectionAdjustGuideDialog(
+    onDismiss: (dontRemindAgain: Boolean) -> Unit
+) {
+    val s = LocalFolioStrings.current
+    var dontRemindAgain by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { onDismiss(dontRemindAgain) },
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
+        shape = MaterialTheme.shapes.large,
+        title = {
+            Text(
+                text = s.selectionGuideTitle,
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = s.selectionGuideSubtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SelectionGuideRow(
+                            label = s.selectionStartLabel,
+                            icon = FoliumIcons.Add,
+                            description = s.selectionGuideStartPlus
+                        )
+                        SelectionGuideRow(
+                            label = s.selectionStartLabel,
+                            icon = FoliumIcons.Remove,
+                            description = s.selectionGuideStartMinus
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        SelectionGuideRow(
+                            label = s.selectionEndLabel,
+                            icon = FoliumIcons.Remove,
+                            description = s.selectionGuideEndMinus
+                        )
+                        SelectionGuideRow(
+                            label = s.selectionEndLabel,
+                            icon = FoliumIcons.Add,
+                            description = s.selectionGuideEndPlus
+                        )
+                    }
+                }
+
+                Text(
+                    text = s.selectionGuideDisabledNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable { dontRemindAgain = !dontRemindAgain }
+                        .testTag("selection_guide_dont_remind_checkbox"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = dontRemindAgain,
+                        onCheckedChange = { dontRemindAgain = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = MaterialTheme.colorScheme.primary,
+                            checkmarkColor = MaterialTheme.colorScheme.onPrimary,
+                            uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                    Text(
+                        text = s.selectionGuideDontRemind,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Surface(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable { onDismiss(dontRemindAgain) }
+                    .testTag("selection_guide_got_it_button"),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ) {
+                Text(
+                    text = s.selectionGuideGotIt,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
+    )
+}
+
+@Composable
+private fun SelectionGuideRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.widthIn(min = 76.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Surface(
+                modifier = Modifier.size(22.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+        Text(
+            text = description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
