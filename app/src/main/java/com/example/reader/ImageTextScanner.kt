@@ -25,7 +25,7 @@ object ImageTextScanner {
                 val decoded = decodeUriBitmap(context, uri)
                 if (decoded != null) {
                     try {
-                        recognizeWithMultiPass(decoded)
+                        recognizeWithConservativeMultiPass(decoded)
                     } finally {
                         if (!decoded.isRecycled) decoded.recycle()
                     }
@@ -52,7 +52,7 @@ object ImageTextScanner {
                 }
                 try {
                     if (useMultiPassMangaMode) {
-                        recognizeWithMultiPass(workingBitmap)
+                        recognizeWithConservativeMultiPass(workingBitmap)
                     } else {
                         recognizeSafeSingle(workingBitmap)
                     }
@@ -65,11 +65,11 @@ object ImageTextScanner {
         }
 
     /**
-     * Runs ML Kit across preprocessed variants (upscaled color, stretched grayscale,
-     * adaptive binary for colored/outlined manga panels, and inverted contrast) using
-     * a single TextRecognizer instance, selecting the highest-scoring clean result.
+     * Runs ML Kit on conservative variants (clean color crop, gentle grayscale, and
+     * luminance-gated inverted pass) while filtering low-confidence phantom tokens
+     * using ML Kit's per-element and per-line confidence scores.
      */
-    private suspend fun recognizeWithMultiPass(source: Bitmap): String {
+    private suspend fun recognizeWithConservativeMultiPass(source: Bitmap): String {
         require(!source.isRecycled && source.width > 0 && source.height > 0) {
             "Image is empty or no longer available"
         }
@@ -80,18 +80,36 @@ object ImageTextScanner {
             var bestScore = Float.NEGATIVE_INFINITY
 
             for (variant in variants) {
+                if (variant.isFallbackOnly && bestText.isNotBlank()) continue
+
                 val visionText = runCatching {
                     processWithRecognizer(recognizer, InputImage.fromBitmap(variant.bitmap, 0))
                 }.getOrNull() ?: continue
 
                 val candidate = toCandidate(visionText, variant.passWeight)
                 val score = OcrTextPostProcessor.scoreCandidate(candidate)
-                val formatted = formatRecognizedText(visionText)
+                val filteredBlocks = OcrTextPostProcessor.filterConfidentBlocks(candidate)
+                val formatted = OcrTextPostProcessor.formatAndClean(filteredBlocks)
+
                 if (formatted.isNotBlank() && score > bestScore) {
                     bestScore = score
                     bestText = formatted
                 }
             }
+
+            // Last-resort raw pass only if confidence filtering dropped literally everything
+            if (bestText.isBlank()) {
+                val primary = variants.firstOrNull()
+                if (primary != null) {
+                    val raw = runCatching {
+                        processWithRecognizer(recognizer, InputImage.fromBitmap(primary.bitmap, 0))
+                    }.getOrNull()
+                    if (raw != null) {
+                        bestText = formatRecognizedText(raw)
+                    }
+                }
+            }
+
             return bestText
         } finally {
             runCatching { recognizer.close() }
@@ -177,7 +195,9 @@ object ImageTextScanner {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         return try {
             val result = processWithRecognizer(recognizer, image)
-            formatRecognizedText(result)
+            val candidate = toCandidate(result, 1f)
+            val filtered = OcrTextPostProcessor.filterConfidentBlocks(candidate)
+            OcrTextPostProcessor.formatAndClean(filtered, result.text)
         } finally {
             runCatching { recognizer.close() }
         }
@@ -203,9 +223,16 @@ object ImageTextScanner {
     private fun toCandidate(visionText: Text, passWeight: Float): OcrTextPostProcessor.RecognizedCandidate {
         val blocks = visionText.textBlocks.map { block ->
             block.lines.map { line ->
+                val elements = line.elements.map { el ->
+                    OcrTextPostProcessor.RecognizedElement(
+                        text = el.text,
+                        confidence = runCatching { el.confidence }.getOrNull()
+                    )
+                }
                 OcrTextPostProcessor.RecognizedLine(
                     text = line.text,
-                    confidence = runCatching { line.confidence }.getOrNull()
+                    confidence = runCatching { line.confidence }.getOrNull(),
+                    elements = elements
                 )
             }
         }
