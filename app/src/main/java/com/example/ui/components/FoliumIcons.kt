@@ -91,6 +91,13 @@ object FoliumIcons {
         }
     }
 
+    val Close: ImageVector by lazy {
+        strokeIcon("Close", strokeWidth = 2.1f) {
+            moveTo(6f, 6f); lineTo(18f, 18f)
+            moveTo(18f, 6f); lineTo(6f, 18f)
+        }
+    }
+
     val ContentCopy: ImageVector by lazy {
         icon("ContentCopy") {
             moveTo(16f, 1f); horizontalLineTo(4f)
@@ -233,6 +240,25 @@ object FoliumIcons {
             moveTo(19f, 9f); horizontalLineTo(15f); verticalLineTo(5f); horizontalLineTo(19f); close()
             moveTo(13f, 13f); verticalLineTo(21f); horizontalLineTo(21f); verticalLineTo(13f); close()
             moveTo(19f, 19f); horizontalLineTo(15f); verticalLineTo(15f); horizontalLineTo(19f); close()
+        }
+    }
+
+    val Lens: ImageVector by lazy {
+        strokeIcon("Lens", strokeWidth = 1.9f) {
+            // Rounded camera viewfinder brackets
+            moveTo(4f, 9f); verticalLineTo(6.5f); curveTo(4f, 5.1f, 5.1f, 4f, 6.5f, 4f); horizontalLineTo(9f)
+            moveTo(15f, 4f); horizontalLineTo(17.5f); curveTo(18.9f, 4f, 20f, 5.1f, 20f, 6.5f); verticalLineTo(9f)
+            moveTo(20f, 15f); verticalLineTo(17.5f); curveTo(20f, 18.9f, 18.9f, 20f, 17.5f, 20f); horizontalLineTo(15f)
+            moveTo(9f, 20f); horizontalLineTo(6.5f); curveTo(5.1f, 20f, 4f, 18.9f, 4f, 17.5f); verticalLineTo(15f)
+            // Center lens circle
+            moveTo(15f, 12f)
+            curveTo(15f, 13.66f, 13.66f, 15f, 12f, 15f)
+            curveTo(10.34f, 15f, 9f, 13.66f, 9f, 12f)
+            curveTo(9f, 10.34f, 10.34f, 9f, 12f, 9f)
+            curveTo(13.66f, 9f, 15f, 10.34f, 15f, 12f)
+            close()
+            // Corner dot
+            moveTo(17.2f, 17.2f); horizontalLineTo(17.25f)
         }
     }
 

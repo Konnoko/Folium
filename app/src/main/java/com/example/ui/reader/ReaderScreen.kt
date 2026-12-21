@@ -101,7 +101,11 @@ import com.example.R
 import com.example.data.model.DocumentFormat
 import com.example.data.model.ReadingTheme
 import com.example.reader.EpubBlockType
+import com.example.reader.ExternalImageTarget
+import com.example.reader.ImageRegionSharer
+import com.example.reader.ImageShareResult
 import com.example.reader.ImageTextScanner
+import com.example.reader.NormRect
 import com.example.reader.OcrCropGeometry
 import com.example.reader.SelectionGranularity
 import com.example.reader.TranslatorLaunchResult
@@ -199,6 +203,7 @@ fun ReaderScreen(
     var cropRectPx by remember { mutableStateOf<Rect?>(null) }
     var cropViewportW by remember { mutableFloatStateOf(0f) }
     var cropViewportH by remember { mutableFloatStateOf(0f) }
+    var exportingTarget by remember { mutableStateOf<ExternalImageTarget?>(null) }
 
     LaunchedEffect(uiState.currentUnit, uiState.pdfViewMode) {
         if (showOcrCropOverlay) {
@@ -217,10 +222,12 @@ fun ReaderScreen(
         showOcrCropOverlay = true
     }
 
-    val executeCropOcr: () -> Unit = {
+    val mapCurrentCropNorm: () -> Pair<Bitmap, NormRect>? = {
         val bmp = activeCropBitmap
         val rectPx = cropRectPx
-        if (bmp != null && !bmp.isRecycled && rectPx != null && cropViewportW > 0f && cropViewportH > 0f) {
+        if (bmp == null || bmp.isRecycled || rectPx == null || cropViewportW <= 0f || cropViewportH <= 0f) {
+            null
+        } else {
             val padH = with(density) { (if (isCbz) 4.dp else 12.dp).toPx() }
             val padV = with(density) { (if (isCbz) 6.dp else 12.dp).toPx() }
             val mapped = OcrCropGeometry.screenRectToBitmapNormalized(
@@ -242,44 +249,120 @@ fun ReaderScreen(
             )
             if (mapped == null) {
                 viewModel.showStatus(s.ocrNoTextTitle)
+                null
             } else {
-                val normRect = Rect(mapped.left, mapped.top, mapped.right, mapped.bottom)
+                bmp to mapped
+            }
+        }
+    }
+
+    val extractHighResRegionOrFallback: suspend (Bitmap, NormRect, com.example.data.model.BookEntity?, Int, Boolean) -> Pair<Bitmap, Boolean> =
+        { fallbackBmp, mapped, currentBook, currentPageIndex, isCbzBook ->
+            val highRes = if (isCbzBook && currentBook != null) {
+                com.example.reader.CbzEngine.renderPageRegionBitmap(
+                    file = java.io.File(currentBook.localPath),
+                    pageIndex = currentPageIndex,
+                    normCrop = mapped
+                )
+            } else {
+                null
+            }
+            if (highRes != null) {
+                highRes to true
+            } else {
+                val srcW = fallbackBmp.width.coerceAtLeast(1)
+                val srcH = fallbackBmp.height.coerceAtLeast(1)
+                val left = kotlin.math.round(mapped.left * srcW).toInt().coerceIn(0, (srcW - 1).coerceAtLeast(0))
+                val top = kotlin.math.round(mapped.top * srcH).toInt().coerceIn(0, (srcH - 1).coerceAtLeast(0))
+                val right = kotlin.math.round(mapped.right * srcW).toInt().coerceIn((left + 1).coerceAtMost(srcW), srcW)
+                val bottom = kotlin.math.round(mapped.bottom * srcH).toInt().coerceIn((top + 1).coerceAtMost(srcH), srcH)
+                val cropped = Bitmap.createBitmap(
+                    fallbackBmp,
+                    left,
+                    top,
+                    (right - left).coerceAtLeast(1),
+                    (bottom - top).coerceAtLeast(1)
+                )
+                cropped to (cropped !== fallbackBmp)
+            }
+        }
+
+    val executeCropOcr: () -> Unit = {
+        val pair = mapCurrentCropNorm()
+        if (pair != null) {
+            val (bmp, mapped) = pair
+            val currentBook = book
+            val currentPageIndex = uiState.currentUnit
+            val isCbzBook = isCbz
+            showOcrCropOverlay = false
+            showOcrSheet = true
+            isOcrScanning = true
+            ocrErrorMessage = null
+            ocrExtractedText = ""
+            coroutineScope.launch {
+                val (regionBmp, shouldRecycle) = extractHighResRegionOrFallback(
+                    bmp, mapped, currentBook, currentPageIndex, isCbzBook
+                )
+                try {
+                    ImageTextScanner.recognizeTextFromBitmap(context, regionBmp, null)
+                        .onSuccess { text ->
+                            ocrExtractedText = text
+                            isOcrScanning = false
+                        }
+                        .onFailure { err ->
+                            ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
+                            isOcrScanning = false
+                        }
+                } finally {
+                    if (shouldRecycle && !regionBmp.isRecycled) {
+                        regionBmp.recycle()
+                    }
+                }
+            }
+        }
+    }
+
+    val executeExternalImageShare: (ExternalImageTarget) -> Unit = { target ->
+        if (exportingTarget == null) {
+            val pair = mapCurrentCropNorm()
+            if (pair != null) {
+                val (bmp, mapped) = pair
                 val currentBook = book
                 val currentPageIndex = uiState.currentUnit
-                showOcrCropOverlay = false
-                showOcrSheet = true
-                isOcrScanning = true
-                ocrErrorMessage = null
-                ocrExtractedText = ""
+                val isCbzBook = isCbz
+                exportingTarget = target
                 coroutineScope.launch {
-                    val highResRegion = if (isCbz && currentBook != null) {
-                        com.example.reader.CbzEngine.renderPageRegionBitmap(
-                            file = java.io.File(currentBook.localPath),
-                            pageIndex = currentPageIndex,
-                            normCrop = mapped
-                        )
-                    } else {
-                        null
-                    }
                     try {
-                        val result = if (highResRegion != null) {
-                            ImageTextScanner.recognizeTextFromBitmap(context, highResRegion, null)
-                        } else {
-                            ImageTextScanner.recognizeTextFromBitmap(context, bmp, normRect)
+                        val (regionBmp, shouldRecycle) = extractHighResRegionOrFallback(
+                            bmp, mapped, currentBook, currentPageIndex, isCbzBook
+                        )
+                        val saved = try {
+                            ImageRegionSharer.saveCropAsPng(context, regionBmp)
+                        } finally {
+                            if (shouldRecycle && !regionBmp.isRecycled) {
+                                regionBmp.recycle()
+                            }
                         }
-                        result
-                            .onSuccess { text ->
-                                ocrExtractedText = text
-                                isOcrScanning = false
+                        saved
+                            .onSuccess { pngFile ->
+                                when (
+                                    val shareRes = ImageRegionSharer.shareCropImage(
+                                        context = context,
+                                        pngFile = pngFile,
+                                        target = target,
+                                        chooserTitle = s.ocrShareImageChooserTitle
+                                    )
+                                ) {
+                                    is ImageShareResult.Launched,
+                                    is ImageShareResult.LaunchedFallbackChooser -> Unit
+                                    is ImageShareResult.Error -> viewModel.showStatus(shareRes.message)
+                                }
                             }
                             .onFailure { err ->
-                                ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
-                                isOcrScanning = false
+                                viewModel.showStatus(err.localizedMessage ?: s.ocrImageExportError)
                             }
                     } finally {
-                        if (highResRegion != null && !highResRegion.isRecycled) {
-                            highResRegion.recycle()
-                        }
+                        exportingTarget = null
                     }
                 }
             }
@@ -735,51 +818,133 @@ fun ReaderScreen(
                     Surface(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 24.dp)
+                            .padding(horizontal = 12.dp, vertical = 20.dp)
                             .clip(MaterialTheme.shapes.extraLarge),
                         shape = MaterialTheme.shapes.extraLarge,
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         shadowElevation = 6.dp
                     ) {
+                        val controlsEnabled = cropRectPx != null && !isOcrScanning && exportingTarget == null
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            androidx.compose.material3.TextButton(
+                            IconButton(
                                 onClick = { showOcrCropOverlay = false },
                                 modifier = Modifier.testTag("ocr_crop_close_button")
                             ) {
-                                Text(s.close, color = MaterialTheme.colorScheme.onSurface)
+                                Icon(
+                                    imageVector = FoliumIcons.Close,
+                                    contentDescription = s.close,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
                             }
+
                             androidx.compose.material3.Button(
-                                onClick = executeCropOcr,
-                                enabled = !isOcrScanning && cropRectPx != null,
-                                shape = MaterialTheme.shapes.small,
+                                onClick = { executeExternalImageShare(ExternalImageTarget.GOOGLE_TRANSLATE) },
+                                enabled = controlsEnabled,
+                                shape = MaterialTheme.shapes.medium,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
-                                modifier = Modifier.testTag("ocr_crop_scan_button")
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("ocr_crop_translate_button")
                             ) {
-                                if (isOcrScanning) {
-                                    androidx.compose.material3.CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
+                                if (exportingTarget == ExternalImageTarget.GOOGLE_TRANSLATE) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
                                         color = MaterialTheme.colorScheme.onPrimary
                                     )
                                 } else {
                                     Icon(
-                                        imageVector = FoliumIcons.DocumentScanner,
+                                        imageVector = FoliumIcons.Translate,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = s.ocrCropConfirmButton,
+                                        text = s.ocrTranslateImageLabel,
                                         style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            androidx.compose.material3.FilledTonalButton(
+                                onClick = { executeExternalImageShare(ExternalImageTarget.GOOGLE_LENS) },
+                                enabled = controlsEnabled,
+                                shape = MaterialTheme.shapes.medium,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("ocr_crop_lens_button")
+                            ) {
+                                if (exportingTarget == ExternalImageTarget.GOOGLE_LENS) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = FoliumIcons.Lens,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = s.ocrLensLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = executeCropOcr,
+                                enabled = controlsEnabled,
+                                shape = MaterialTheme.shapes.medium,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("ocr_crop_scan_button")
+                            ) {
+                                if (isOcrScanning) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = FoliumIcons.DocumentScanner,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = s.ocrScanShortLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
