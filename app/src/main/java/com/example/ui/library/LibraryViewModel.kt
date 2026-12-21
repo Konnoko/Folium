@@ -9,31 +9,42 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.FolioDatabase
 import com.example.data.local.FolioRepository
 import com.example.data.local.PreferencesRepository
+import com.example.data.model.AnnotationWithBook
 import com.example.data.model.AppLanguage
 import com.example.data.model.BookEntity
 import com.example.data.model.BookWithAnnotationCount
 import com.example.data.model.DocumentFormat
+import com.example.data.model.LibrarySection
 import com.example.data.model.LibraryViewMode
 import com.example.data.model.ReaderPreferences
 import com.example.data.model.TranslatorPreference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-enum class LibraryFilter(val label: String) {
-    ALL("Todos"),
-    PDF("PDF"),
-    EPUB("EPUB"),
-    ANNOTATED("Con notas")
+enum class LibraryFilter {
+    ALL,
+    BOOKS,
+    MANGA,
+    FAVORITES,
+    ANNOTATED
+}
+
+enum class BooksSubFilter {
+    ALL,
+    PDF,
+    EPUB
 }
 
 data class LibraryUiState(
     val books: List<BookWithAnnotationCount> = emptyList(),
+    val notes: List<AnnotationWithBook> = emptyList(),
     val selectedFilter: LibraryFilter = LibraryFilter.ALL,
+    val booksSubFilter: BooksSubFilter = BooksSubFilter.ALL,
     val searchQuery: String = "",
     val isImporting: Boolean = false,
     val statusMessage: String? = null
@@ -46,6 +57,7 @@ class LibraryViewModel(
 ) : AndroidViewModel(application) {
 
     private val filterFlow = MutableStateFlow(LibraryFilter.ALL)
+    private val booksSubFilterFlow = MutableStateFlow(BooksSubFilter.ALL)
     private val searchQueryFlow = MutableStateFlow("")
     private val isImportingFlow = MutableStateFlow(false)
     private val statusMessageFlow = MutableStateFlow<String?>(null)
@@ -53,18 +65,30 @@ class LibraryViewModel(
     val preferences: StateFlow<ReaderPreferences> = preferencesRepository.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ReaderPreferences())
 
+    val loadedPreferences: StateFlow<ReaderPreferences?> = preferencesRepository.preferences
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     val uiState: StateFlow<LibraryUiState> = combine(
-        repository.booksWithCounts,
-        filterFlow,
+        combine(repository.booksWithCounts, repository.allAnnotationsWithBooks) { books, notes ->
+            books to notes
+        },
+        combine(filterFlow, booksSubFilterFlow) { f, sub -> f to sub },
         searchQueryFlow,
         isImportingFlow,
         statusMessageFlow
-    ) { allBooks, filter, query, importing, message ->
-        val filtered = allBooks.filter { item ->
+    ) { (allBooks, allNotes), (filter, subFilter), query, importing, message ->
+        val filteredBooks = allBooks.filter { item ->
             val matchesFilter = when (filter) {
                 LibraryFilter.ALL -> true
-                LibraryFilter.PDF -> item.book.documentFormat == DocumentFormat.PDF
-                LibraryFilter.EPUB -> item.book.documentFormat == DocumentFormat.EPUB
+                LibraryFilter.BOOKS -> {
+                    item.book.section == LibrarySection.BOOKS && when (subFilter) {
+                        BooksSubFilter.ALL -> true
+                        BooksSubFilter.PDF -> item.book.documentFormat == DocumentFormat.PDF
+                        BooksSubFilter.EPUB -> item.book.documentFormat == DocumentFormat.EPUB
+                    }
+                }
+                LibraryFilter.MANGA -> item.book.section == LibrarySection.MANGA
+                LibraryFilter.FAVORITES -> item.book.isFavorite
                 LibraryFilter.ANNOTATED -> item.annotationCount > 0
             }
             val matchesQuery = query.isBlank() ||
@@ -72,9 +96,18 @@ class LibraryViewModel(
                 item.book.author.contains(query, ignoreCase = true)
             matchesFilter && matchesQuery
         }
+        val filteredNotes = allNotes.filter { item ->
+            query.isBlank() ||
+                item.annotation.selectedText.contains(query, ignoreCase = true) ||
+                item.annotation.note.contains(query, ignoreCase = true) ||
+                item.book.title.contains(query, ignoreCase = true) ||
+                item.book.author.contains(query, ignoreCase = true)
+        }
         LibraryUiState(
-            books = filtered,
+            books = filteredBooks,
+            notes = filteredNotes,
             selectedFilter = filter,
+            booksSubFilter = subFilter,
             searchQuery = query,
             isImporting = importing,
             statusMessage = message
@@ -84,11 +117,29 @@ class LibraryViewModel(
     init {
         viewModelScope.launch {
             repository.ensureStarterLibrarySeeded()
+            val prefs = preferencesRepository.preferences.first()
+            if (prefs.autoScanFoliumFolder) {
+                val scan = repository.scanFoliumFolderForNewContent(forceScanAll = false)
+                if (scan.importedCount > 0) {
+                    statusMessageFlow.value = if (prefs.appLanguage == AppLanguage.EN) {
+                        "${scan.importedCount} new file(s) detected in Folium"
+                    } else {
+                        "${scan.importedCount} archivo(s) nuevo(s) detectado(s) en Folium"
+                    }
+                }
+            }
         }
     }
 
     fun setFilter(filter: LibraryFilter) {
+        if (filter == LibraryFilter.BOOKS && filterFlow.value != LibraryFilter.BOOKS) {
+            booksSubFilterFlow.value = BooksSubFilter.ALL
+        }
         filterFlow.value = filter
+    }
+
+    fun setBooksSubFilter(subFilter: BooksSubFilter) {
+        booksSubFilterFlow.value = subFilter
     }
 
     fun setSearchQuery(query: String) {
@@ -101,6 +152,21 @@ class LibraryViewModel(
         }
     }
 
+    fun setAppTheme(theme: com.example.data.model.AppTheme) {
+        viewModelScope.launch {
+            preferencesRepository.setAppTheme(theme)
+        }
+    }
+
+    fun cycleAppTheme() {
+        val next = when (preferences.value.appTheme) {
+            com.example.data.model.AppTheme.LIGHT -> com.example.data.model.AppTheme.MOSS
+            com.example.data.model.AppTheme.MOSS -> com.example.data.model.AppTheme.DARK
+            com.example.data.model.AppTheme.DARK -> com.example.data.model.AppTheme.LIGHT
+        }
+        setAppTheme(next)
+    }
+
     fun setTranslatorPreference(pref: TranslatorPreference) {
         viewModelScope.launch {
             preferencesRepository.setTranslatorPreference(pref)
@@ -110,6 +176,7 @@ class LibraryViewModel(
     fun setAppLanguage(language: AppLanguage) {
         viewModelScope.launch {
             preferencesRepository.setAppLanguage(language)
+            repository.syncStarterGuideLanguage(language)
         }
     }
 
@@ -128,10 +195,107 @@ class LibraryViewModel(
         setLibraryViewMode(next)
     }
 
+    fun setupLocalFoliumFolder(
+        readyMsg: (String) -> String,
+        foundMsg: (Int) -> String
+    ) {
+        viewModelScope.launch {
+            val res = repository.createOrSyncFoliumFolder()
+            statusMessageFlow.value = if (res.importedCount > 0) {
+                foundMsg(res.importedCount)
+            } else {
+                readyMsg(res.folderDisplayPath)
+            }
+        }
+    }
+
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            preferencesRepository.markOnboardingCompleted()
+        }
+    }
+
+    fun setAutoScanFoliumFolder(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAutoScanFoliumFolder(enabled)
+        }
+    }
+
+    fun linkFoliumFolder(
+        treeUri: Uri,
+        readyMsg: (String) -> String,
+        foundMsg: (Int) -> String
+    ) {
+        viewModelScope.launch {
+            val res = repository.linkAndSetupFoliumFolder(treeUri)
+            statusMessageFlow.value = if (res.importedCount > 0) {
+                foundMsg(res.importedCount)
+            } else {
+                readyMsg(res.folderDisplayPath)
+            }
+        }
+    }
+
+    fun scanFoliumFolderNow(
+        foundMsg: (Int) -> String,
+        emptyMsg: String
+    ) {
+        viewModelScope.launch {
+            val res = repository.scanFoliumFolderForNewContent(forceScanAll = true)
+            statusMessageFlow.value = if (res.importedCount > 0) {
+                foundMsg(res.importedCount)
+            } else {
+                emptyMsg
+            }
+        }
+    }
+
+    fun foliumFolderDisplayPath(treeUriString: String?): String =
+        repository.getFoliumFolderDisplayPath(treeUriString)
+
+    fun setTapTurnPagesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setTapTurnPagesEnabled(enabled)
+        }
+    }
+
+    fun setTapZoneTransparency(percent: Float) {
+        viewModelScope.launch {
+            preferencesRepository.setTapZoneTransparency(percent)
+        }
+    }
+
+    fun resetTapZonesGuide(hintMessage: String? = null) {
+        viewModelScope.launch {
+            preferencesRepository.resetTapZonesGuide()
+            if (!hintMessage.isNullOrBlank()) {
+                statusMessageFlow.value = hintMessage
+            }
+        }
+    }
+
+    fun toggleFavorite(book: BookEntity) {
+        viewModelScope.launch {
+            repository.toggleFavorite(book.id, !book.isFavorite)
+        }
+    }
+
+    fun moveBookToSection(book: BookEntity, section: LibrarySection, message: String) {
+        viewModelScope.launch {
+            repository.moveBookToSection(book.id, section)
+            statusMessageFlow.value = message
+        }
+    }
+
     fun importDocument(uri: Uri, onImported: (Long) -> Unit = {}) {
         viewModelScope.launch {
             isImportingFlow.value = true
-            val result = repository.importDocument(uri)
+            val preferredSection = when (filterFlow.value) {
+                LibraryFilter.MANGA -> LibrarySection.MANGA
+                LibraryFilter.BOOKS -> LibrarySection.BOOKS
+                else -> null
+            }
+            val result = repository.importDocument(uri, targetSection = preferredSection)
             isImportingFlow.value = false
             result.onSuccess { book ->
                 statusMessageFlow.value = "Importado: ${book.title}"

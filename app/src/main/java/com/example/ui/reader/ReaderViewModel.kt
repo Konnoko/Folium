@@ -14,8 +14,10 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.BookEntity
 import com.example.data.model.DocumentFormat
 import com.example.data.model.ReaderPreferences
+import com.example.data.model.TapZoneConfig
 import com.example.data.model.TranslatorPreference
 import com.example.reader.ActiveTextSelection
+import com.example.reader.CbzEngine
 import com.example.reader.EpubBook
 import com.example.reader.EpubEngine
 import com.example.reader.PdfEngine
@@ -50,6 +52,9 @@ data class ReaderUiState(
     val pdfBitmap: Bitmap? = null,
     val pdfPageParagraphs: List<String> = emptyList(),
     val isPdfPageLoading: Boolean = false,
+    // CBZ state
+    val cbzBitmap: Bitmap? = null,
+    val isCbzPageLoading: Boolean = false,
     // Selection state
     val activeSelection: ActiveTextSelection? = null,
     val editingAnnotation: AnnotationEntity? = null,
@@ -62,7 +67,8 @@ class ReaderViewModel(
     application: Application,
     private val bookId: Long,
     private val repository: FolioRepository,
-    private val preferencesRepository: PreferencesRepository
+    private val preferencesRepository: PreferencesRepository,
+    private val initialUnit: Int = -1
 ) : AndroidViewModel(application) {
 
     private val _state = MutableStateFlow(ReaderUiState())
@@ -119,7 +125,8 @@ class ReaderViewModel(
                     runCatching { EpubEngine.loadBook(file) }
                         .onSuccess { epub ->
                             val total = epub.chapters.size.coerceAtLeast(1)
-                            val safeIndex = book.currentUnit.coerceIn(0, total - 1)
+                            val target = if (initialUnit >= 0) initialUnit else book.currentUnit
+                            val safeIndex = target.coerceIn(0, total - 1)
                             if (total != book.totalUnits) {
                                 repository.updateBookTotalUnits(book.id, total)
                             }
@@ -143,7 +150,8 @@ class ReaderViewModel(
                     runCatching { PdfEngine.extractMetadata(getApplication(), file) }
                         .onSuccess { meta ->
                             val total = meta.pageCount.coerceAtLeast(1)
-                            val safePage = book.currentUnit.coerceIn(0, total - 1)
+                            val target = if (initialUnit >= 0) initialUnit else book.currentUnit
+                            val safePage = target.coerceIn(0, total - 1)
                             if (total != book.totalUnits) {
                                 repository.updateBookTotalUnits(book.id, total)
                             }
@@ -160,6 +168,31 @@ class ReaderViewModel(
                             _state.value = _state.value.copy(
                                 isLoading = false,
                                 errorMessage = "Error al abrir el PDF: ${err.message}"
+                            )
+                        }
+                }
+                DocumentFormat.CBZ -> {
+                    runCatching { CbzEngine.extractMetadata(file) }
+                        .onSuccess { meta ->
+                            val total = meta.pageCount.coerceAtLeast(1)
+                            val target = if (initialUnit >= 0) initialUnit else book.currentUnit
+                            val safePage = target.coerceIn(0, total - 1)
+                            if (total != book.totalUnits) {
+                                repository.updateBookTotalUnits(book.id, total)
+                            }
+                            _state.value = _state.value.copy(
+                                isLoading = false,
+                                currentUnit = safePage,
+                                totalUnits = total,
+                                errorMessage = null
+                            )
+                            loadCbzPage(file, safePage)
+                            repository.updateBookProgress(book.id, safePage)
+                        }
+                        .onFailure { err ->
+                            _state.value = _state.value.copy(
+                                isLoading = false,
+                                errorMessage = "Error al abrir el CBZ: ${err.message}"
                             )
                         }
                 }
@@ -186,6 +219,18 @@ class ReaderViewModel(
         }
     }
 
+    private fun loadCbzPage(file: File, pageIndex: Int) {
+        pageRenderJob?.cancel()
+        pageRenderJob = viewModelScope.launch {
+            _state.value = _state.value.copy(isCbzPageLoading = true, activeSelection = null)
+            val bitmap = CbzEngine.renderPageBitmap(file, pageIndex)
+            _state.value = _state.value.copy(
+                cbzBitmap = bitmap,
+                isCbzPageLoading = false
+            )
+        }
+    }
+
     fun goToUnit(unitIndex: Int) {
         val current = _state.value
         val book = current.book ?: return
@@ -197,8 +242,10 @@ class ReaderViewModel(
         viewModelScope.launch {
             repository.updateBookProgress(book.id, clamped)
         }
-        if (book.documentFormat == DocumentFormat.PDF) {
-            loadPdfPage(File(book.localPath), clamped)
+        when (book.documentFormat) {
+            DocumentFormat.PDF -> loadPdfPage(File(book.localPath), clamped)
+            DocumentFormat.CBZ -> loadCbzPage(File(book.localPath), clamped)
+            DocumentFormat.EPUB -> Unit
         }
     }
 
@@ -385,7 +432,7 @@ class ReaderViewModel(
     fun currentUnitLabel(): String {
         val state = _state.value
         val book = state.book ?: return ""
-        return if (book.documentFormat == DocumentFormat.PDF) {
+        return if (book.documentFormat == DocumentFormat.PDF || book.documentFormat == DocumentFormat.CBZ) {
             "Pág. ${state.currentUnit + 1}"
         } else {
             val chapterTitle = state.epubBook?.chapters?.getOrNull(state.currentUnit)?.title
@@ -397,10 +444,32 @@ class ReaderViewModel(
         }
     }
 
+    fun toggleFavorite() {
+        val book = _state.value.book ?: return
+        viewModelScope.launch {
+            repository.toggleFavorite(book.id, !book.isFavorite)
+        }
+    }
+
     fun toggleDarkMode() {
         viewModelScope.launch {
             preferencesRepository.setDarkMode(!preferences.value.isDarkMode)
         }
+    }
+
+    fun setAppTheme(theme: com.example.data.model.AppTheme) {
+        viewModelScope.launch {
+            preferencesRepository.setAppTheme(theme)
+        }
+    }
+
+    fun cycleAppTheme() {
+        val next = when (preferences.value.appTheme) {
+            com.example.data.model.AppTheme.LIGHT -> com.example.data.model.AppTheme.MOSS
+            com.example.data.model.AppTheme.MOSS -> com.example.data.model.AppTheme.DARK
+            com.example.data.model.AppTheme.DARK -> com.example.data.model.AppTheme.LIGHT
+        }
+        setAppTheme(next)
     }
 
     fun setPdfDarkFilter(enabled: Boolean) {
@@ -427,9 +496,54 @@ class ReaderViewModel(
         }
     }
 
+    fun setTapTurnPagesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setTapTurnPagesEnabled(enabled)
+        }
+    }
+
+    fun setTapZoneTransparency(percent: Float) {
+        viewModelScope.launch {
+            preferencesRepository.setTapZoneTransparency(percent)
+        }
+    }
+
+    fun markTapZonesGuideSeen() {
+        viewModelScope.launch {
+            preferencesRepository.markTapZonesGuideSeen()
+        }
+    }
+
+    fun saveTapZoneAndDismissGuide(config: TapZoneConfig) {
+        viewModelScope.launch {
+            preferencesRepository.setTapZoneConfig(config)
+            preferencesRepository.markTapZonesGuideSeen()
+        }
+    }
+
+    fun resetTapZonesGuide() {
+        viewModelScope.launch {
+            preferencesRepository.resetTapZonesGuide()
+        }
+    }
+
     fun setAppLanguage(language: AppLanguage) {
         viewModelScope.launch {
             preferencesRepository.setAppLanguage(language)
+            repository.syncStarterGuideLanguage(language)
+            val book = _state.value.book
+            if (book != null && book.isStarter && book.documentFormat == DocumentFormat.EPUB) {
+                runCatching { EpubEngine.loadBook(File(book.localPath)) }
+                    .onSuccess { epub ->
+                        val total = epub.chapters.size.coerceAtLeast(1)
+                        val clampedUnit = _state.value.currentUnit.coerceIn(0, total - 1)
+                        _state.value = _state.value.copy(
+                            epubBook = epub,
+                            currentUnit = clampedUnit,
+                            totalUnits = total
+                        )
+                    }
+            }
         }
     }
 
@@ -443,14 +557,15 @@ class ReaderViewModel(
 
     class Factory(
         private val application: Application,
-        private val bookId: Long
+        private val bookId: Long,
+        private val initialUnit: Int = -1
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             val db = FolioDatabase.getInstance(application)
             val prefs = PreferencesRepository(application)
             val repo = FolioRepository(application, db.folioDao(), prefs)
-            return ReaderViewModel(application, bookId, repo, prefs) as T
+            return ReaderViewModel(application, bookId, repo, prefs, initialUnit) as T
         }
     }
 }

@@ -1,16 +1,28 @@
 package com.example.ui.library
 
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,24 +39,35 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Eco
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -60,24 +83,35 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AnnotationWithBook
+import com.example.data.model.AppTheme
 import com.example.data.model.BookEntity
 import com.example.data.model.BookWithAnnotationCount
 import com.example.data.model.DocumentFormat
+import com.example.data.model.LibrarySection
 import com.example.data.model.LibraryViewMode
 import com.example.reader.TranslatorLauncher
 import com.example.ui.components.LibrarySettingsSheet
@@ -85,11 +119,16 @@ import com.example.ui.components.MatteFormatBadge
 import com.example.ui.components.MatteOutlineChip
 import com.example.ui.components.TranslatorSettingsSheet
 import com.example.ui.i18n.LocalFolioStrings
+import com.example.ui.theme.FoliumMotion
+import com.example.ui.theme.HighlightTone
+import com.example.ui.theme.NewsreaderFontFamily
 
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
-    onOpenBook: (Long) -> Unit
+    canShowFirstLaunchGuide: Boolean = false,
+    onOpenBook: (Long) -> Unit,
+    onOpenBookAtUnit: (Long, Int) -> Unit = { id, _ -> onOpenBook(id) }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -121,6 +160,22 @@ fun LibraryScreen(
         }
     }
 
+    val folderTreePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(treeUri, flags)
+            }
+            viewModel.linkFoliumFolder(
+                treeUri = treeUri,
+                readyMsg = s.foliumFolderCreatedMsg,
+                foundMsg = s.foliumFolderNewFoundMsg
+            )
+        }
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -133,6 +188,9 @@ fun LibraryScreen(
                         arrayOf(
                             "application/pdf",
                             "application/epub+zip",
+                            "application/vnd.comicbook+zip",
+                            "application/x-cbz",
+                            "application/zip",
                             "application/octet-stream"
                         )
                     )
@@ -224,12 +282,17 @@ fun LibraryScreen(
                     }
 
                     IconButton(
-                        onClick = { viewModel.toggleDarkMode() },
+                        onClick = { viewModel.cycleAppTheme() },
                         modifier = Modifier.testTag("library_dark_mode_button")
                     ) {
+                        val themeIcon = when (prefs.appTheme) {
+                            AppTheme.LIGHT -> Icons.Outlined.LightMode
+                            AppTheme.MOSS -> Icons.Outlined.Eco
+                            AppTheme.DARK -> Icons.Outlined.DarkMode
+                        }
                         Icon(
-                            imageVector = if (prefs.isDarkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                            contentDescription = if (prefs.isDarkMode) s.lightMode else s.darkMode,
+                            imageVector = themeIcon,
+                            contentDescription = s.themeName(prefs.appTheme),
                             modifier = Modifier.size(21.dp),
                             tint = MaterialTheme.colorScheme.onBackground
                         )
@@ -249,7 +312,11 @@ fun LibraryScreen(
                 }
             }
 
-            AnimatedVisibility(visible = showSearch) {
+            AnimatedVisibility(
+                visible = showSearch,
+                enter = expandVertically(animationSpec = FoliumMotion.layoutSpring) + FoliumMotion.panelEnter,
+                exit = shrinkVertically(animationSpec = FoliumMotion.layoutSpring) + FoliumMotion.panelExit
+            ) {
                 OutlinedTextField(
                     value = uiState.searchQuery,
                     onValueChange = viewModel::setSearchQuery,
@@ -278,65 +345,251 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 LibraryFilter.entries.forEach { filter ->
-                    val label = when (filter) {
-                        LibraryFilter.ALL -> s.filterAll
-                        LibraryFilter.PDF -> s.filterPdf
-                        LibraryFilter.EPUB -> s.filterEpub
-                        LibraryFilter.ANNOTATED -> s.filterAnnotated
+                    if (filter == LibraryFilter.BOOKS) {
+                        val isBooksSelected = uiState.selectedFilter == LibraryFilter.BOOKS
+                        val arrowRotation by animateFloatAsState(
+                            targetValue = if (isBooksSelected) 180f else 0f,
+                            animationSpec = spring(
+                                dampingRatio = 0.78f,
+                                stiffness = Spring.StiffnessMediumLow
+                            ),
+                            label = "books_arrow_rotation"
+                        )
+                        Surface(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("filter_chip_books")
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable { viewModel.setFilter(LibraryFilter.BOOKS) },
+                            shape = MaterialTheme.shapes.small,
+                            color = if (isBooksSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            contentColor = if (isBooksSelected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isBooksSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = s.filterBooks,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .rotate(arrowRotation)
+                                )
+                            }
+                        }
+                    } else {
+                        val label = when (filter) {
+                            LibraryFilter.ALL -> s.filterAll
+                            LibraryFilter.MANGA -> s.filterCbz
+                            LibraryFilter.FAVORITES -> s.filterFavorites
+                            LibraryFilter.ANNOTATED -> s.filterAnnotated
+                            LibraryFilter.BOOKS -> s.filterBooks
+                        }
+                        MatteOutlineChip(
+                            label = label,
+                            selected = uiState.selectedFilter == filter,
+                            onClick = { viewModel.setFilter(filter) },
+                            modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                        )
                     }
-                    MatteOutlineChip(
-                        label = label,
-                        selected = uiState.selectedFilter == filter,
-                        onClick = { viewModel.setFilter(filter) },
-                        modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
-                    )
+                }
+            }
+
+            // Smooth animated reveal of PDF / EPUB sub-options when Libros / Books is selected
+            AnimatedVisibility(
+                visible = uiState.selectedFilter == LibraryFilter.BOOKS,
+                enter = expandVertically(animationSpec = FoliumMotion.layoutSpring) + FoliumMotion.panelEnter,
+                exit = shrinkVertically(animationSpec = FoliumMotion.layoutSpring) + FoliumMotion.panelExit
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
+                        .testTag("books_subfilter_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BooksSubFilter.entries.forEach { subFilter ->
+                        val subLabel = when (subFilter) {
+                            BooksSubFilter.ALL -> s.filterAll
+                            BooksSubFilter.PDF -> s.filterPdf
+                            BooksSubFilter.EPUB -> s.filterEpub
+                        }
+                        val subSelected = uiState.booksSubFilter == subFilter
+                        Surface(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("books_subfilter_${subFilter.name.lowercase()}")
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable { viewModel.setBooksSubFilter(subFilter) },
+                            shape = MaterialTheme.shapes.small,
+                            color = if (subSelected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            contentColor = if (subSelected) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (subSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            )
+                        ) {
+                            Text(
+                                text = subLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (subSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                 }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            if (uiState.books.isEmpty()) {
-                EmptyLibraryState(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    hasSearchOrFilter = uiState.searchQuery.isNotBlank() || uiState.selectedFilter != LibraryFilter.ALL
-                )
-            } else {
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val columns = when {
-                        prefs.libraryViewMode == LibraryViewMode.GRID && maxWidth >= 720.dp -> 3
-                        prefs.libraryViewMode == LibraryViewMode.GRID -> 2
-                        maxWidth >= 680.dp -> 2
-                        else -> 1
-                    }
-                    val isGrid = prefs.libraryViewMode == LibraryViewMode.GRID
+            val contentViewKey = when {
+                uiState.selectedFilter == LibraryFilter.ANNOTATED && uiState.notes.isEmpty() -> "empty_notes"
+                uiState.selectedFilter == LibraryFilter.ANNOTATED -> "notes"
+                uiState.books.isEmpty() -> "empty_books_${uiState.selectedFilter.name}"
+                else -> "books_${prefs.libraryViewMode.name}_${uiState.selectedFilter.name}_${uiState.booksSubFilter.name}"
+            }
 
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(columns),
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = 20.dp,
-                            end = 20.dp,
-                            top = 16.dp,
-                            bottom = 96.dp
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(uiState.books, key = { it.book.id }) { item ->
-                            if (isGrid) {
-                                MatteBookGridCard(
-                                    item = item,
-                                    onClick = { onOpenBook(item.book.id) },
-                                    onDeleteClick = { bookToDelete = item.book }
+            AnimatedContent(
+                targetState = contentViewKey,
+                transitionSpec = FoliumMotion.contentTransition(),
+                modifier = Modifier.fillMaxSize(),
+                label = "library_body_transition"
+            ) { activeKey ->
+                when {
+                    activeKey == "empty_notes" -> {
+                        EmptyNotesState(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(32.dp),
+                            hasSearch = uiState.searchQuery.isNotBlank()
+                        )
+                    }
+                    activeKey == "notes" -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("notes_vertical_list"),
+                            contentPadding = PaddingValues(
+                                start = 20.dp,
+                                end = 20.dp,
+                                top = 16.dp,
+                                bottom = 96.dp
+                            ),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            listItems(uiState.notes, key = { it.annotation.id }) { noteItem ->
+                                MatteLibraryNoteCard(
+                                    item = noteItem,
+                                    modifier = Modifier.animateItem(),
+                                    onClick = {
+                                        onOpenBookAtUnit(noteItem.book.id, noteItem.annotation.unitIndex)
+                                    }
                                 )
-                            } else {
-                                MatteBookListCard(
-                                    item = item,
-                                    onClick = { onOpenBook(item.book.id) },
-                                    onDeleteClick = { bookToDelete = item.book }
-                                )
+                            }
+                        }
+                    }
+                    activeKey.startsWith("empty_books_") -> {
+                        EmptyLibraryState(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(32.dp),
+                            hasSearchOrFilter = uiState.searchQuery.isNotBlank() || uiState.selectedFilter != LibraryFilter.ALL
+                        )
+                    }
+                    else -> {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val columns = when {
+                                prefs.libraryViewMode == LibraryViewMode.GRID && maxWidth >= 720.dp -> 3
+                                prefs.libraryViewMode == LibraryViewMode.GRID -> 2
+                                maxWidth >= 680.dp -> 2
+                                else -> 1
+                            }
+                            val isGrid = prefs.libraryViewMode == LibraryViewMode.GRID
+
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(columns),
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = 20.dp,
+                                    end = 20.dp,
+                                    top = 16.dp,
+                                    bottom = 96.dp
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(uiState.books, key = { it.book.id }) { item ->
+                                    if (isGrid) {
+                                        MatteBookGridCard(
+                                            item = item,
+                                            modifier = Modifier.animateItem(),
+                                            onClick = { onOpenBook(item.book.id) },
+                                            onToggleFavorite = { viewModel.toggleFavorite(item.book) },
+                                            onMoveToSection = { target ->
+                                                val msg = if (target == LibrarySection.BOOKS) {
+                                                    s.movedToBooks(item.book.title)
+                                                } else {
+                                                    s.movedToManga(item.book.title)
+                                                }
+                                                viewModel.moveBookToSection(item.book, target, msg)
+                                            },
+                                            onDeleteClick = { bookToDelete = item.book }
+                                        )
+                                    } else {
+                                        MatteBookListCard(
+                                            item = item,
+                                            modifier = Modifier.animateItem(),
+                                            onClick = { onOpenBook(item.book.id) },
+                                            onToggleFavorite = { viewModel.toggleFavorite(item.book) },
+                                            onMoveToSection = { target ->
+                                                val msg = if (target == LibrarySection.BOOKS) {
+                                                    s.movedToBooks(item.book.title)
+                                                } else {
+                                                    s.movedToManga(item.book.title)
+                                                }
+                                                viewModel.moveBookToSection(item.book, target, msg)
+                                            },
+                                            onDeleteClick = { bookToDelete = item.book }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -345,16 +598,59 @@ fun LibraryScreen(
         }
     }
 
+    val onboardingFoliumPath = remember(prefs.foliumFolderUri, canShowFirstLaunchGuide) {
+        viewModel.foliumFolderDisplayPath(prefs.foliumFolderUri)
+    }
+    FirstLaunchOnboardingOverlay(
+        visible = canShowFirstLaunchGuide,
+        currentLanguage = prefs.appLanguage,
+        autoScanEnabled = prefs.autoScanFoliumFolder,
+        hasLinkedSafFolder = !prefs.foliumFolderUri.isNullOrBlank(),
+        foliumFolderPath = onboardingFoliumPath,
+        onSelectLanguage = viewModel::setAppLanguage,
+        onToggleAutoScan = viewModel::setAutoScanFoliumFolder,
+        onCreateFoliumFolder = {
+            viewModel.setupLocalFoliumFolder(
+                readyMsg = s.foliumFolderCreatedMsg,
+                foundMsg = s.foliumFolderNewFoundMsg
+            )
+        },
+        onLoadExistingFolder = {
+            folderTreePicker.launch(null)
+        },
+        onDismiss = viewModel::completeOnboarding
+    )
+
     if (showSettingsSheet) {
         val availability = remember(showSettingsSheet) {
             TranslatorLauncher.checkAvailability(context)
         }
+        val foliumPath = remember(prefs.foliumFolderUri, showSettingsSheet) {
+            viewModel.foliumFolderDisplayPath(prefs.foliumFolderUri)
+        }
         LibrarySettingsSheet(
             preferences = prefs,
             availability = availability,
+            foliumFolderPath = foliumPath,
             onSelectLanguage = viewModel::setAppLanguage,
             onSelectViewMode = viewModel::setLibraryViewMode,
-            onToggleDarkMode = viewModel::toggleDarkMode,
+            onSelectTheme = viewModel::setAppTheme,
+            onToggleTapTurnPages = viewModel::setTapTurnPagesEnabled,
+            onTransparencyChange = viewModel::setTapZoneTransparency,
+            onResetTapZonesGuide = {
+                viewModel.resetTapZonesGuide(s.tapZonesGuideResetHint)
+                showSettingsSheet = false
+            },
+            onToggleAutoScanFolium = viewModel::setAutoScanFoliumFolder,
+            onLinkFoliumFolder = {
+                folderTreePicker.launch(null)
+            },
+            onScanFoliumFolderNow = {
+                viewModel.scanFoliumFolderNow(
+                    foundMsg = s.foliumFolderNewFoundMsg,
+                    emptyMsg = s.foliumFolderNoNewMsg
+                )
+            },
             onOpenTranslatorSettings = {
                 showSettingsSheet = false
                 showTranslatorSheet = true
@@ -410,16 +706,77 @@ fun LibraryScreen(
 }
 
 @Composable
+private fun BookCoverThumbnail(
+    coverPath: String?,
+    title: String,
+    formatLabel: String,
+    modifier: Modifier = Modifier
+) {
+    val coverBitmap by produceState<Bitmap?>(initialValue = null, key1 = coverPath) {
+        value = if (!coverPath.isNullOrBlank()) {
+            withContext(Dispatchers.IO) {
+                runCatching { BitmapFactory.decodeFile(coverPath) }.getOrNull()
+            }
+        } else {
+            null
+        }
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        val bmp = coverBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .padding(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.MenuBook,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .align(Alignment.Center),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = formatLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.BottomStart)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MatteBookListCard(
     item: BookWithAnnotationCount,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onMoveToSection: (LibrarySection) -> Unit,
     onDeleteClick: () -> Unit
 ) {
     val book = item.book
     val s = LocalFolioStrings.current
+    var menuExpanded by remember { mutableStateOf(false) }
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .testTag("book_card_${book.id}")
             .clip(MaterialTheme.shapes.medium)
@@ -433,21 +790,33 @@ private fun MatteBookListCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 132.dp)
+                .heightIn(min = 136.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             // Minimalist matte book spine stripe
             Box(
                 modifier = Modifier
                     .width(6.dp)
-                    .fillMaxHeight()
+                    .height(136.dp)
                     .background(MaterialTheme.colorScheme.primary)
+            )
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            BookCoverThumbnail(
+                coverPath = book.coverPath,
+                title = book.title,
+                formatLabel = book.documentFormat.label,
+                modifier = Modifier
+                    .width(68.dp)
+                    .height(104.dp)
             )
 
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = 16.dp, top = 12.dp, bottom = 14.dp, end = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(start = 14.dp, top = 10.dp, bottom = 12.dp, end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -479,16 +848,44 @@ private fun MatteBookListCard(
                         }
                     }
 
-                    IconButton(
-                        onClick = onDeleteClick,
-                        modifier = Modifier.testTag("delete_book_${book.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "${s.delete} ${book.title}",
-                            modifier = Modifier.size(19.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onToggleFavorite,
+                            modifier = Modifier.testTag("favorite_book_${book.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (book.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = if (book.isFavorite) s.removeFromFavorites else s.addToFavorites,
+                                modifier = Modifier.size(19.dp),
+                                tint = if (book.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                modifier = Modifier.testTag("book_menu_${book.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MoreVert,
+                                    contentDescription = "${s.moreActions} ${book.title}",
+                                    modifier = Modifier.size(19.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            BookCardOptionsMenu(
+                                expanded = menuExpanded,
+                                book = book,
+                                onDismiss = { menuExpanded = false },
+                                onMoveToSection = { target ->
+                                    menuExpanded = false
+                                    onMoveToSection(target)
+                                },
+                                onDeleteClick = {
+                                    menuExpanded = false
+                                    onDeleteClick()
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -498,7 +895,8 @@ private fun MatteBookListCard(
                 ) {
                     Text(
                         text = book.title,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurface
@@ -527,10 +925,10 @@ private fun MatteBookListCard(
                         color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.outlineVariant
                     )
-                    val unitLabel = if (book.documentFormat == DocumentFormat.PDF) {
-                        s.pageShort(book.currentUnit + 1, book.totalUnits)
-                    } else {
+                    val unitLabel = if (book.documentFormat == DocumentFormat.EPUB) {
                         s.chapterShort(book.currentUnit + 1, book.totalUnits)
+                    } else {
+                        s.pageShort(book.currentUnit + 1, book.totalUnits)
                     }
                     Text(
                         text = unitLabel,
@@ -547,16 +945,20 @@ private fun MatteBookListCard(
 @Composable
 private fun MatteBookGridCard(
     item: BookWithAnnotationCount,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onMoveToSection: (LibrarySection) -> Unit,
     onDeleteClick: () -> Unit
 ) {
     val book = item.book
     val s = LocalFolioStrings.current
+    var menuExpanded by remember { mutableStateOf(false) }
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(216.dp)
+            .height(282.dp)
             .testTag("book_card_${book.id}")
             .clip(MaterialTheme.shapes.medium)
             .clickable(onClick = onClick),
@@ -567,39 +969,44 @@ private fun MatteBookGridCard(
         shadowElevation = 0.dp
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Minimalist top spine accent bar
+            // Cover header area with format badge + favorite toggle
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
-                    .background(MaterialTheme.colorScheme.primary)
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .height(132.dp)
             ) {
+                BookCoverThumbnail(
+                    coverPath = book.coverPath,
+                    title = book.title,
+                    formatLabel = book.documentFormat.label,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 10.dp, end = 10.dp, top = 10.dp)
+                )
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 16.dp, top = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        MatteFormatBadge(label = book.documentFormat.label)
-                        if (item.annotationCount > 0) {
+                    MatteFormatBadge(label = book.documentFormat.label)
+                    if (item.annotationCount > 0) {
+                        Surface(
+                            shape = MaterialTheme.shapes.extraSmall,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
                             Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.BookmarkBorder,
                                     contentDescription = null,
-                                    modifier = Modifier.size(13.dp),
+                                    modifier = Modifier.size(12.dp),
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
@@ -610,31 +1017,47 @@ private fun MatteBookGridCard(
                             }
                         }
                     }
+                }
 
-                    IconButton(
-                        onClick = onDeleteClick,
-                        modifier = Modifier.testTag("delete_book_${book.id}")
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 6.dp)
+                        .testTag("favorite_book_${book.id}")
+                ) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "${s.delete} ${book.title}",
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            imageVector = if (book.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = if (book.isFavorite) s.removeFromFavorites else s.addToFavorites,
+                            modifier = Modifier
+                                .padding(6.dp)
+                                .size(17.dp),
+                            tint = if (book.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
+            }
 
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp, top = 4.dp, bottom = 6.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = book.title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 3,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -647,32 +1070,268 @@ private fun MatteBookGridCard(
                     )
                 }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    LinearProgressIndicator(
-                        progress = { book.progressFraction },
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.outlineVariant
-                    )
-                    val unitLabel = if (book.documentFormat == DocumentFormat.PDF) {
-                        s.pageShort(book.currentUnit + 1, book.totalUnits)
-                    } else {
-                        s.chapterShort(book.currentUnit + 1, book.totalUnits)
+                            .weight(1f)
+                            .padding(end = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { book.progressFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        val unitLabel = if (book.documentFormat == DocumentFormat.EPUB) {
+                            s.chapterShort(book.currentUnit + 1, book.totalUnits)
+                        } else {
+                            s.pageShort(book.currentUnit + 1, book.totalUnits)
+                        }
+                        Text(
+                            text = unitLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
+
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.testTag("book_menu_${book.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MoreVert,
+                                contentDescription = "${s.moreActions} ${book.title}",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        BookCardOptionsMenu(
+                            expanded = menuExpanded,
+                            book = book,
+                            onDismiss = { menuExpanded = false },
+                            onMoveToSection = { target ->
+                                menuExpanded = false
+                                onMoveToSection(target)
+                            },
+                            onDeleteClick = {
+                                menuExpanded = false
+                                onDeleteClick()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookCardOptionsMenu(
+    expanded: Boolean,
+    book: BookEntity,
+    onDismiss: () -> Unit,
+    onMoveToSection: (LibrarySection) -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    val s = LocalFolioStrings.current
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        if (book.section != LibrarySection.BOOKS) {
+            DropdownMenuItem(
+                text = { Text(s.moveToBooks) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.MenuBook,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = { onMoveToSection(LibrarySection.BOOKS) },
+                modifier = Modifier.testTag("move_to_books_${book.id}")
+            )
+        }
+        if (book.section != LibrarySection.MANGA) {
+            DropdownMenuItem(
+                text = { Text(s.moveToManga) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoStories,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = { onMoveToSection(LibrarySection.MANGA) },
+                modifier = Modifier.testTag("move_to_manga_${book.id}")
+            )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text = s.delete,
+                    color = MaterialTheme.colorScheme.error
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            onClick = onDeleteClick,
+            modifier = Modifier.testTag("delete_book_${book.id}")
+        )
+    }
+}
+
+@Composable
+private fun MatteLibraryNoteCard(
+    item: AnnotationWithBook,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val ann = item.annotation
+    val book = item.book
+    val tone = HighlightTone.fromId(ann.toneId)
+
+    Surface(
+        modifier = modifier
+            .widthIn(max = 680.dp)
+            .fillMaxWidth()
+            .testTag("library_note_card_${ann.id}")
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .fillMaxHeight()
+                    .background(tone.swatch)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = unitLabel,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = ann.unitLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    MatteFormatBadge(label = book.documentFormat.label)
+                }
+
+                if (ann.selectedText.isNotBlank()) {
+                    Text(
+                        text = "«${ann.selectedText}»",
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = NewsreaderFontFamily,
+                            fontStyle = FontStyle.Italic
+                        ),
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                if (ann.note.isNotBlank()) {
+                    Text(
+                        text = ann.note,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = book.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EmptyNotesState(
+    hasSearch: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val s = LocalFolioStrings.current
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier.widthIn(max = 360.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.BookmarkBorder,
+                contentDescription = null,
+                modifier = Modifier.size(44.dp),
+                tint = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = if (hasSearch) s.noMatchesTitle else s.noNotesTitle,
+                style = MaterialTheme.typography.titleLarge
+            )
+            Text(
+                text = if (hasSearch) s.noMatchesBody else s.noNotesBody,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

@@ -1,14 +1,14 @@
 <resources>
-    <string name="app_name">Folio</string>
-    <string name="library_title">Folio</string>
+    <string name="app_name">Folium</string>
+    <string name="library_title">Folium</string>
     <string name="library_subtitle">Lectura mate sin distracciones</string>
     <string name="import_document">Importar</string>
     <string name="filter_all">Todos</string>
     <string name="filter_pdf">PDF</string>
     <string name="filter_epub">EPUB</string>
-    <string name="filter_annotated">Con notas</string>
+    <string name="filter_annotated">Notas</string>
     <string name="empty_library_title">Tu biblioteca está vacía</string>
-    <string name="empty_library_body">Importa un archivo PDF o EPUB para leer en modo oscuro, subrayar pasajes y traducir con DeepL o Google Traductor.</string>
+    <string name="empty_library_body">Importa un archivo PDF, EPUB o CBZ para leer en modo mate, subrayar pasajes y traducir con DeepL o Google Traductor.</string>
     <string name="dark_mode">Modo oscuro</string>
     <string name="light_mode">Modo claro</string>
     <string name="annotations">Anotaciones</string>

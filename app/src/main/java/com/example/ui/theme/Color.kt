@@ -26,6 +26,18 @@ val MatteDarkOutline = Color(0xFF2E2D2A)
 val MatteDarkDivider = Color(0xFF242320)
 val MatteDarkError = Color(0xFFD66868)
 
+// Matte Moss Green ("Verde Musgo Mate")
+val MossPaper = Color(0xFFDFE6D8)
+val MossPaperCard = Color(0xFFD2DBC9)
+val MossPaperContainer = Color(0xFFD7E0CE)
+val MossPaperContainerHigh = Color(0xFFC7D2BC)
+val MossInk = Color(0xFF1A251B)
+val MossForest = Color(0xFF2C3E2D)
+val MossMutedText = Color(0xFF475748)
+val MossOutline = Color(0xFFB3BEA8)
+val MossDivider = Color(0xFFC3CEB8)
+val MossError = Color(0xFF8B2E2E)
+
 // Matte editorial highlight tints
 enum class HighlightTone(
     val id: String,

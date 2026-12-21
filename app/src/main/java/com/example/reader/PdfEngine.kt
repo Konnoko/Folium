@@ -111,4 +111,30 @@ object PdfEngine {
             }
         }.getOrElse { emptyList() }
     }
+
+    suspend fun extractCoverThumbnail(file: File, targetCoverFile: File): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val bitmap = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    if (renderer.pageCount == 0) return@use null
+                    renderer.openPage(0).use { page ->
+                        val aspect = page.height.toFloat() / page.width.toFloat().coerceAtLeast(1f)
+                        val width = 420
+                        val height = (width * aspect).toInt().coerceAtLeast(1)
+                        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        Canvas(bmp).drawColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bmp
+                    }
+                }
+            } ?: return@runCatching false
+
+            targetCoverFile.parentFile?.mkdirs()
+            java.io.FileOutputStream(targetCoverFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
+            }
+            bitmap.recycle()
+            targetCoverFile.exists() && targetCoverFile.length() > 0L
+        }.getOrDefault(false)
+    }
 }

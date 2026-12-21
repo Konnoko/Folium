@@ -1,12 +1,13 @@
 package com.example.reader
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
-import android.graphics.pdf.PdfDocument
-import android.text.Layout
-import android.text.StaticLayout
-import android.text.TextPaint
+import com.example.data.model.AppLanguage
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipEntry
@@ -14,9 +15,106 @@ import java.util.zip.ZipOutputStream
 
 object StarterDocumentsGenerator {
 
-    fun createStarterEpub(targetFile: File) {
-        if (targetFile.exists()) return
+    fun starterTitle(language: AppLanguage): String = when (language) {
+        AppLanguage.ES -> "Guía interactiva de Folium"
+        AppLanguage.EN -> "Folium Interactive Guide"
+    }
+
+    fun starterAnnotationQuote(language: AppLanguage): String = when (language) {
+        AppLanguage.ES -> "arrastra el agarrador izquierdo hacia arriba o el agarrador derecho hacia abajo"
+        AppLanguage.EN -> "drag the upward left handle or the downward right handle"
+    }
+
+    fun starterAnnotationNote(language: AppLanguage): String = when (language) {
+        AppLanguage.ES -> "Ejemplo de nota: toca cualquier anotación para editarla o saltar a su capítulo."
+        AppLanguage.EN -> "Sample note: tap any annotation to edit it or jump straight to its chapter."
+    }
+
+    fun createFoliumShowcaseEpub(targetFile: File, language: AppLanguage) {
         targetFile.parentFile?.mkdirs()
+
+        val isEn = language == AppLanguage.EN
+        val bookTitle = starterTitle(language)
+        val langCode = if (isEn) "en" else "es"
+
+        val ch1Title = if (isEn) "1. Selection, Handles & Tap Zone" else "1. Selección, agarradores y zona táctil"
+        val ch2Title = if (isEn) "2. DeepL & Google Translate" else "2. Traducción con DeepL y Google"
+        val ch3Title = if (isEn) "3. Notes, Tones & Reading Themes" else "3. Notas, tonos y temas mate"
+        val ch4Title = if (isEn) "4. Covers, Favorites & Manga" else "4. Carátulas, favoritos y Manga"
+
+        val ch1Body = if (isEn) {
+            """
+            <h1>$ch1Title</h1>
+            <p>Welcome to Folium. Tap any single word such as serenity or perspective to highlight it instantly without interrupting your flow.</p>
+            <p>Double-tap any line in this paragraph to select the full sentence. Then drag the upward left handle or the downward right handle to adjust the exact range without covering the text.</p>
+            <blockquote>Move and resize each edge tap zone independently (even partially off the edge), pick Rectangle, Rounded, or Pill shapes, and adjust their transparency from 0% to 100%.</blockquote>
+            <p>On the bottom bar, you can also switch between Word and Sentence, expand one word left or right, copy to clipboard, or save a margin note.</p>
+            """.trimIndent()
+        } else {
+            """
+            <h1>$ch1Title</h1>
+            <p>Bienvenido a Folium. Toca una sola palabra como serenidad o perspectiva para seleccionarla al instante sin perder el hilo de la lectura.</p>
+            <p>Haz doble toque sobre cualquier línea de este párrafo para seleccionar la frase completa. Después, arrastra el agarrador izquierdo hacia arriba o el agarrador derecho hacia abajo para ajustar el fragmento sin tapar el texto.</p>
+            <blockquote>Mueve y redimensiona cada zona táctil por separado (incluso parcialmente fuera del borde), elige su forma (Rectángulo, Redondeado o Cápsula) y ajusta su transparencia entre 0% y 100%.</blockquote>
+            <p>En la barra inferior también puedes alternar entre Palabra y Frase entera, ampliar un término a izquierda o derecha, copiarlo al portapapeles o guardar una nota.</p>
+            """.trimIndent()
+        }
+
+        val ch2Body = if (isEn) {
+            """
+            <h1>$ch2Title</h1>
+            <p>Try selecting any foreign word or full sentence below to send it straight to DeepL or Google Translate with natural, non-literal context.</p>
+            <p>Ejemplo en español: Leer sin prisas convierte fragmentos dispersos en comprensión duradera, incluso cuando un modismo desconocido te hace detenerte a mitad de frase.</p>
+            <p>Exemple en français : La sérénité d'une page sobre et bien composée invite l'esprit à s'attarder sur chaque nuance entre les lignes.</p>
+            <blockquote>Leseprobe auf Deutsch: Ruhiges Lesen auf mattem Papier schont die Augen und bewahrt die Konzentration über lange Kapitel hinweg.</blockquote>
+            <p>If you prefer opening one translator directly without asking each time, set your default choice in Settings → Translator on selection.</p>
+            """.trimIndent()
+        } else {
+            """
+            <h1>$ch2Title</h1>
+            <p>Prueba a seleccionar palabras o frases completas en otro idioma en los párrafos siguientes para enviarlas directamente a DeepL o Google Traductor manteniendo el contexto natural.</p>
+            <p>Example in English: Reading with unhurried attention turns scattered fragments into lasting insight, even when an unfamiliar idiom makes you pause mid-sentence.</p>
+            <p>Second practice sentence: Serendipity often arrives when you slow down enough to notice quiet details tucked between the margins of a well-worn page.</p>
+            <blockquote>Exemple en français : Prendre le temps de comprendre une phrase entière préserve toujours sa nuance et son rythme d'origine.</blockquote>
+            <p>Si prefieres abrir siempre tu traductor favorito sin preguntar cada vez, configúralo en Ajustes → Traductor al seleccionar.</p>
+            """.trimIndent()
+        }
+
+        val ch3Body = if (isEn) {
+            """
+            <h1>$ch3Title</h1>
+            <p>Select any passage in this chapter and tap Annotate. Choose from four matte highlight tones — Graphite, Sand, Sage, or Clay — and write your own reflection.</p>
+            <p>In the main library, tap the Notes filter to browse every saved quote in a clean vertical feed with the book title underneath. Tapping any note takes you straight to that exact page or chapter.</p>
+            <blockquote>Comfortable reading at any hour: switch between Matte Light, Moss Green, and Matte Obsidian themes from the top bar or Settings.</blockquote>
+            <p>Open typography settings at the top right to resize text (A- / A+) and tune line spacing to tight, medium, or wide.</p>
+            """.trimIndent()
+        } else {
+            """
+            <h1>$ch3Title</h1>
+            <p>Selecciona cualquier fragmento de este capítulo y pulsa Anotar. Puedes elegir entre cuatro tonos de subrayado mate — Grafito, Arena, Salvia o Arcilla — y añadir tu propia reflexión.</p>
+            <p>En la biblioteca principal, abre la pestaña Notas para ver todas tus citas en vertical junto al título del libro debajo; al tocar una nota irás directo a esa página o capítulo exacto.</p>
+            <blockquote>Lectura cómoda a cualquier hora: alterna entre Claro mate, Verde musgo y Obsidiana oscura desde el icono superior o desde Ajustes.</blockquote>
+            <p>Abre los ajustes tipográficos arriba a la derecha para ajustar el tamaño de letra (A- / A+) y elegir un interlineado compacto, medio o amplio.</p>
+            """.trimIndent()
+        }
+
+        val ch4Body = if (isEn) {
+            """
+            <h1>$ch4Title</h1>
+            <p>In the main library, every document shows its real cover thumbnail in both List and Grid layouts. Tap Books to smoothly reveal the All, PDF, and EPUB filters, or open each book menu to move any file between Books and Manga or delete it.</p>
+            <p>In Settings → Folium folder, Folium creates its workspace folder and automatically checks for new files at startup (which you can toggle off or trigger manually anytime).</p>
+            <blockquote>Personalize your reading space in Settings: switch between English and Español, pick List or Grid layout, and read comfortably across Light, Moss Green, and Matte Obsidian themes.</blockquote>
+            """.trimIndent()
+        } else {
+            """
+            <h1>$ch4Title</h1>
+            <p>En la biblioteca principal, cada documento muestra su carátula en Lista o Cuadrícula. Pulsa Libros para desplegar con suavidad las opciones Todos, PDF y EPUB, o abre el menú de cada tarjeta para mover cualquier archivo entre Libros y Manga o eliminarlo.</p>
+            <p>En Ajustes → Carpeta Folium, Folium crea su carpeta de biblioteca y detecta archivos nuevos automáticamente al iniciar la aplicación (con opción para desactivarlo o escanear al momento).</p>
+            <blockquote>Personaliza tu espacio de lectura en Ajustes: cambia entre Español e English, alterna entre vista Lista o Cuadrícula y lee con comodidad en los temas Claro, Verde musgo y Obsidiana oscuro.</blockquote>
+            """.trimIndent()
+        }
+
+        val coverBytes = renderMinimalistCoverPng(isEn)
 
         ZipOutputStream(FileOutputStream(targetFile)).use { zip ->
             // mimetype must be first
@@ -37,26 +135,34 @@ object StarterDocumentsGenerator {
             )
             zip.closeEntry()
 
+            zip.putNextEntry(ZipEntry("OEBPS/cover.png"))
+            zip.write(coverBytes)
+            zip.closeEntry()
+
             zip.putNextEntry(ZipEntry("OEBPS/content.opf"))
             zip.write(
                 """
                 <?xml version="1.0" encoding="UTF-8"?>
                 <package version="2.0" xmlns="http://www.idpf.org/2007/opf" unique-identifier="BookId">
                   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-                    <dc:title>Essays on Quiet Reading</dc:title>
-                    <dc:creator>Clara Vance</dc:creator>
-                    <dc:language>en</dc:language>
+                    <dc:title>$bookTitle</dc:title>
+                    <dc:creator>Folium</dc:creator>
+                    <dc:language>$langCode</dc:language>
+                    <meta name="cover" content="cover-img"/>
                   </metadata>
                   <manifest>
                     <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                    <item id="cover-img" href="cover.png" media-type="image/png" properties="cover-image"/>
                     <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
                     <item id="ch2" href="chapter2.xhtml" media-type="application/xhtml+xml"/>
                     <item id="ch3" href="chapter3.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="ch4" href="chapter4.xhtml" media-type="application/xhtml+xml"/>
                   </manifest>
                   <spine toc="ncx">
                     <itemref idref="ch1"/>
                     <itemref idref="ch2"/>
                     <itemref idref="ch3"/>
+                    <itemref idref="ch4"/>
                   </spine>
                 </package>
                 """.trimIndent().toByteArray(Charsets.UTF_8)
@@ -70,16 +176,20 @@ object StarterDocumentsGenerator {
                 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
                   <navMap>
                     <navPoint id="n1" playOrder="1">
-                      <navLabel><text>I. The Architecture of Attention</text></navLabel>
+                      <navLabel><text>$ch1Title</text></navLabel>
                       <content src="chapter1.xhtml"/>
                     </navPoint>
                     <navPoint id="n2" playOrder="2">
-                      <navLabel><text>II. Paper, Ink, and Matte Surfaces</text></navLabel>
+                      <navLabel><text>$ch2Title</text></navLabel>
                       <content src="chapter2.xhtml"/>
                     </navPoint>
                     <navPoint id="n3" playOrder="3">
-                      <navLabel><text>III. Marginalia &amp; Translation</text></navLabel>
+                      <navLabel><text>$ch3Title</text></navLabel>
                       <content src="chapter3.xhtml"/>
+                    </navPoint>
+                    <navPoint id="n4" playOrder="4">
+                      <navLabel><text>$ch4Title</text></navLabel>
+                      <content src="chapter4.xhtml"/>
                     </navPoint>
                   </navMap>
                 </ncx>
@@ -87,145 +197,99 @@ object StarterDocumentsGenerator {
             )
             zip.closeEntry()
 
-            zip.putNextEntry(ZipEntry("OEBPS/chapter1.xhtml"))
-            zip.write(
-                """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <html xmlns="http://www.w3.org/1999/xhtml">
-                <head><title>I. The Architecture of Attention</title></head>
-                <body>
-                  <h1>I. The Architecture of Attention</h1>
-                  <p>Deep reading requires an environment stripped of visual noise. When typography breathes and margins remain generous, the eye settles naturally into sustained comprehension.</p>
-                  <blockquote>Simplicity is not the absence of detail; it is the deliberate removal of everything that competes with thought.</blockquote>
-                  <p>Toca cualquier palabra de este párrafo o selecciona una frase entera para probar la traducción instantánea con DeepL o Google Traductor, o guarda tu primera anotación.</p>
-                </body>
-                </html>
-                """.trimIndent().toByteArray(Charsets.UTF_8)
-            )
-            zip.closeEntry()
-
-            zip.putNextEntry(ZipEntry("OEBPS/chapter2.xhtml"))
-            zip.write(
-                """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <html xmlns="http://www.w3.org/1999/xhtml">
-                <head><title>II. Paper, Ink, and Matte Surfaces</title></head>
-                <body>
-                  <h1>II. Paper, Ink, and Matte Surfaces</h1>
-                  <p>Matte surfaces absorb glare rather than reflecting it. In low light, obsidian charcoal paired with warm ivory typography preserves contrast without fatiguing the retina.</p>
-                  <p>Every deliberate pause between lines creates cognitive space. A well-crafted page feels less like a glowing screen and more like quiet stone paper.</p>
-                </body>
-                </html>
-                """.trimIndent().toByteArray(Charsets.UTF_8)
-            )
-            zip.closeEntry()
-
-            zip.putNextEntry(ZipEntry("OEBPS/chapter3.xhtml"))
-            zip.write(
-                """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <html xmlns="http://www.w3.org/1999/xhtml">
-                <head><title>III. Marginalia &amp; Translation</title></head>
-                <body>
-                  <h1>III. Marginalia &amp; Translation</h1>
-                  <p>Annotations transform passive reading into an active dialogue across time. Recording a brief reflection beside an unfamiliar phrase anchors its meaning in memory.</p>
-                  <p>Whenever you encounter an elusive idiom in another language, sending the entire sentence directly to DeepL or Google Translate keeps your reading momentum unbroken.</p>
-                </body>
-                </html>
-                """.trimIndent().toByteArray(Charsets.UTF_8)
-            )
-            zip.closeEntry()
+            listOf(
+                "OEBPS/chapter1.xhtml" to (ch1Title to ch1Body),
+                "OEBPS/chapter2.xhtml" to (ch2Title to ch2Body),
+                "OEBPS/chapter3.xhtml" to (ch3Title to ch3Body),
+                "OEBPS/chapter4.xhtml" to (ch4Title to ch4Body)
+            ).forEach { (entryName, pair) ->
+                val (title, body) = pair
+                zip.putNextEntry(ZipEntry(entryName))
+                zip.write(
+                    """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <html xmlns="http://www.w3.org/1999/xhtml">
+                    <head><title>$title</title></head>
+                    <body>
+                    $body
+                    </body>
+                    </html>
+                    """.trimIndent().toByteArray(Charsets.UTF_8)
+                )
+                zip.closeEntry()
+            }
         }
     }
 
-    fun createStarterPdf(targetFile: File) {
-        if (targetFile.exists()) return
-        targetFile.parentFile?.mkdirs()
+    private fun renderMinimalistCoverPng(isEn: Boolean): ByteArray {
+        val width = 420
+        val height = 600
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
 
-        val document = PdfDocument()
-        val pages = listOf(
-            "Cuaderno de Tipografía y Lectura" to listOf(
-                "1. Principios de Diseño Mate",
-                "Un entorno de lectura minimalista reduce la carga cognitiva eliminando adornos innecesarios, sombras intensas y colores saturados.",
-                "Typography is the craft of endowing human language with a durable visual form. Subtle ink contrast and balanced line lengths invite prolonged concentration.",
-                "Prueba a activar el modo oscuro desde la barra superior para invertir suavemente la lámina del PDF y leer con comodidad nocturna."
-            ),
-            "2. Anotaciones y Traducción Contextual" to listOf(
-                "2. El Arte de la Anotación",
-                "Subrayar una idea clave o redactar una nota breve al margen convierte cualquier documento técnico en una referencia viva.",
-                "When reading foreign-language papers, context matters more than isolated vocabulary. Translating an entire sentence preserves nuance, tense, and idiomatic rhythm.",
-                "Abre la Vista Texto en la barra del lector PDF para seleccionar cualquier palabra o frase entera y enviarla a DeepL o Google Traductor."
-            )
-        )
+        // Matte moss paper cover backdrop
+        canvas.drawColor(Color.parseColor("#DFE6D8"))
 
-        val pageWidth = 595
-        val pageHeight = 842
-        val margin = 52
-
-        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#141414")
-            textSize = 20f
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#B3BEA8")
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
         }
-        val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#242424")
-            textSize = 13.5f
+        canvas.drawRect(22f, 22f, width - 22f, height - 22f, borderPaint)
+
+        // Spine rule
+        val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1A251B")
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        // Minimalist fine botanical branch mark
+        val cx = width / 2f
+        val baseY = 250f
+        canvas.drawLine(cx, baseY + 56f, cx, baseY - 20f, inkPaint)
+
+        val leftLeaf = Path().apply {
+            moveTo(cx, baseY + 14f)
+            quadTo(cx - 56f, baseY + 10f, cx - 64f, baseY - 44f)
+            quadTo(cx - 10f, baseY - 38f, cx, baseY + 14f)
+        }
+        val rightLeaf = Path().apply {
+            moveTo(cx, baseY + 6f)
+            quadTo(cx + 56f, baseY + 2f, cx + 64f, baseY - 52f)
+            quadTo(cx + 10f, baseY - 46f, cx, baseY + 6f)
+        }
+        canvas.drawPath(leftLeaf, inkPaint)
+        canvas.drawPath(rightLeaf, inkPaint)
+        canvas.drawLine(cx - 10f, baseY - 4f, cx - 44f, baseY - 30f, inkPaint)
+        canvas.drawLine(cx + 10f, baseY - 12f, cx + 44f, baseY - 38f, inkPaint)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1A251B")
+            textAlign = Paint.Align.CENTER
+            textSize = 46f
             typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
         }
-        val footerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#666666")
-            textSize = 10f
+        canvas.drawText("Folium", cx, 396f, titlePaint)
+
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#475748")
+            textAlign = Paint.Align.CENTER
+            textSize = 20f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
+        canvas.drawText(
+            if (isEn) "Interactive Guide" else "Guía interactiva",
+            cx,
+            436f,
+            subPaint
+        )
 
-        pages.forEachIndexed { index, (heading, paragraphs) ->
-            val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, index + 1).create()
-            val page = document.startPage(pageInfo)
-            val canvas = page.canvas
-            canvas.drawColor(Color.WHITE)
-
-            var y = 68f
-            val contentWidth = pageWidth - margin * 2
-
-            val titleLayout = StaticLayout.Builder
-                .obtain(heading, 0, heading.length, titlePaint, contentWidth)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(4f, 1.2f)
-                .build()
-            canvas.save()
-            canvas.translate(margin.toFloat(), y)
-            titleLayout.draw(canvas)
-            canvas.restore()
-            y += titleLayout.height + 24f
-
-            canvas.drawLine(margin.toFloat(), y, (pageWidth - margin).toFloat(), y, footerPaint)
-            y += 28f
-
-            paragraphs.forEach { para ->
-                val layout = StaticLayout.Builder
-                    .obtain(para, 0, para.length, bodyPaint, contentWidth)
-                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                    .setLineSpacing(6f, 1.35f)
-                    .build()
-                canvas.save()
-                canvas.translate(margin.toFloat(), y)
-                layout.draw(canvas)
-                canvas.restore()
-                y += layout.height + 20f
-            }
-
-            canvas.drawText(
-                "Folio Guía de Lectura — Página ${index + 1} de ${pages.size}",
-                margin.toFloat(),
-                (pageHeight - 40).toFloat(),
-                footerPaint
-            )
-            document.finishPage(page)
-        }
-
-        FileOutputStream(targetFile).use { out ->
-            document.writeTo(out)
-        }
-        document.close()
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+        bitmap.recycle()
+        return out.toByteArray()
     }
 }

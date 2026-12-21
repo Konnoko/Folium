@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Eco
 import androidx.compose.material.icons.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -91,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.model.AppTheme
 import com.example.data.model.DocumentFormat
 import com.example.reader.EpubBlockType
 import com.example.reader.SelectionGranularity
@@ -100,6 +103,7 @@ import com.example.reader.TranslatorTarget
 import com.example.ui.components.TranslatorNotInstalledDialog
 import com.example.ui.components.TranslatorSettingsSheet
 import com.example.ui.i18n.LocalFolioStrings
+import com.example.ui.theme.FoliumMotion
 
 // Matte dark reading filter for PDF bitmaps: #FFFFFF -> #12110F, #000000 -> #E3DFD6
 private val MatteDarkPdfMatrix = ColorMatrix(
@@ -107,6 +111,16 @@ private val MatteDarkPdfMatrix = ColorMatrix(
         -0.82f, 0f, 0f, 0f, 227f,
         0f, -0.81f, 0f, 0f, 223f,
         0f, 0f, -0.78f, 0f, 214f,
+        0f, 0f, 0f, 1f, 0f
+    )
+)
+
+// Matte moss paper tint for white PDF pages: #FFFFFF -> #DFE6D8, #000000 -> #1A251B
+private val MatteMossPdfMatrix = ColorMatrix(
+    floatArrayOf(
+        0.77f, 0f, 0f, 0f, 26f,
+        0f, 0.76f, 0f, 0f, 37f,
+        0f, 0f, 0.74f, 0f, 27f,
         0f, 0f, 0f, 1f, 0f
     )
 )
@@ -151,6 +165,7 @@ fun ReaderScreen(
 
     val book = uiState.book
     val isPdf = book?.documentFormat == DocumentFormat.PDF
+    val isCbz = book?.documentFormat == DocumentFormat.CBZ
     val annotationsInUnit = remember(uiState.annotations, uiState.currentUnit) {
         uiState.annotations.filter { it.unitIndex == uiState.currentUnit }
     }
@@ -199,12 +214,14 @@ fun ReaderScreen(
                             overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onBackground
                         )
-                        val subtitle = if (isPdf) {
-                            "PDF · ${s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)}"
-                        } else {
-                            val chTitle = uiState.epubBook?.chapters?.getOrNull(uiState.currentUnit)?.title
-                            if (!chTitle.isNullOrBlank()) chTitle
-                            else s.chapterShort(uiState.currentUnit + 1, uiState.totalUnits)
+                        val subtitle = when {
+                            isPdf -> "PDF · ${s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)}"
+                            isCbz -> "CBZ · ${s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)}"
+                            else -> {
+                                val chTitle = uiState.epubBook?.chapters?.getOrNull(uiState.currentUnit)?.title
+                                if (!chTitle.isNullOrBlank()) chTitle
+                                else s.chapterShort(uiState.currentUnit + 1, uiState.totalUnits)
+                            }
                         }
                         Text(
                             text = subtitle,
@@ -238,12 +255,17 @@ fun ReaderScreen(
                     }
 
                     IconButton(
-                        onClick = { viewModel.toggleDarkMode() },
+                        onClick = { viewModel.cycleAppTheme() },
                         modifier = Modifier.testTag("reader_dark_mode_button")
                     ) {
+                        val themeIcon = when (prefs.appTheme) {
+                            AppTheme.LIGHT -> Icons.Outlined.LightMode
+                            AppTheme.MOSS -> Icons.Outlined.Eco
+                            AppTheme.DARK -> Icons.Outlined.DarkMode
+                        }
                         Icon(
-                            imageVector = if (prefs.isDarkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                            contentDescription = stringResource(R.string.dark_mode),
+                            imageVector = themeIcon,
+                            contentDescription = s.themeName(prefs.appTheme),
                             modifier = Modifier.size(21.dp),
                             tint = MaterialTheme.colorScheme.onBackground
                         )
@@ -291,34 +313,41 @@ fun ReaderScreen(
         },
         bottomBar = {
             val activeSelection = uiState.activeSelection
-            if (activeSelection != null) {
-                SelectionActionDock(
-                    selection = activeSelection,
-                    translatorPreference = prefs.translatorPreference,
-                    onGranularityChange = viewModel::setSelectionGranularity,
-                    onExpandLeft = viewModel::expandSelectionLeft,
-                    onExpandRight = viewModel::expandSelectionRight,
-                    onTranslate = { target ->
-                        handleTranslate(target, activeSelection.selectedText)
-                    },
-                    onAnnotate = viewModel::openAnnotationEditorForSelection,
-                    onCopy = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Folio", activeSelection.selectedText))
-                        viewModel.showStatus(s.copiedToClipboard)
-                    },
-                    onDismiss = viewModel::clearSelection
-                )
-            } else {
-                ReaderBottomNavigator(
-                    currentUnit = uiState.currentUnit,
-                    totalUnits = uiState.totalUnits,
-                    unitLabel = if (isPdf) s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)
-                    else s.chapterShort(uiState.currentUnit + 1, uiState.totalUnits),
-                    onPrev = viewModel::previousUnit,
-                    onNext = viewModel::nextUnit,
-                    onOpenToc = { showTocSheet = true }
-                )
+            AnimatedContent(
+                targetState = activeSelection,
+                contentKey = { it != null },
+                transitionSpec = FoliumMotion.contentTransition(),
+                label = "reader_bottom_bar_transition"
+            ) { currentSelection ->
+                if (currentSelection != null) {
+                    SelectionActionDock(
+                        selection = currentSelection,
+                        translatorPreference = prefs.translatorPreference,
+                        onGranularityChange = viewModel::setSelectionGranularity,
+                        onExpandLeft = viewModel::expandSelectionLeft,
+                        onExpandRight = viewModel::expandSelectionRight,
+                        onTranslate = { target ->
+                            handleTranslate(target, currentSelection.selectedText)
+                        },
+                        onAnnotate = viewModel::openAnnotationEditorForSelection,
+                        onCopy = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Folium", currentSelection.selectedText))
+                            viewModel.showStatus(s.copiedToClipboard)
+                        },
+                        onDismiss = viewModel::clearSelection
+                    )
+                } else {
+                    ReaderBottomNavigator(
+                        currentUnit = uiState.currentUnit,
+                        totalUnits = uiState.totalUnits,
+                        unitLabel = if (isPdf || isCbz) s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)
+                        else s.chapterShort(uiState.currentUnit + 1, uiState.totalUnits),
+                        onPrev = viewModel::previousUnit,
+                        onNext = viewModel::nextUnit,
+                        onOpenToc = { showTocSheet = true }
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -327,113 +356,166 @@ fun ReaderScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when {
-                uiState.isLoading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-                uiState.errorMessage != null -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = uiState.errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-                isPdf -> {
-                    if (uiState.pdfViewMode == PdfViewMode.PAGE) {
-                        PdfPageViewer(
-                            uiState = uiState,
-                            applyDarkFilter = prefs.isDarkMode && prefs.pdfDarkFilter,
-                            onSwitchToTextSelection = { viewModel.setPdfViewMode(PdfViewMode.TEXT) }
-                        )
-                    } else {
-                        PdfTextReflowViewer(
-                            paragraphs = uiState.pdfPageParagraphs,
-                            fontSizeSp = prefs.fontSizeSp,
-                            lineHeightMultiplier = prefs.lineHeightMultiplier,
-                            isDarkMode = prefs.isDarkMode,
-                            annotationsInUnit = annotationsInUnit,
-                            activeSelection = uiState.activeSelection,
-                            onTapWord = { blockIdx, text, offset ->
-                                viewModel.selectAtOffset(blockIdx, text, offset, SelectionGranularity.WORD)
-                            },
-                            onDoubleTapSentence = { blockIdx, text, offset ->
-                                viewModel.selectAtOffset(blockIdx, text, offset, SelectionGranularity.SENTENCE)
-                            },
-                            onUpdateRange = { blockIdx, text, newRange ->
-                                viewModel.updateSelectionRange(blockIdx, text, newRange)
-                            },
-                            onBackToPageMode = { viewModel.setPdfViewMode(PdfViewMode.PAGE) }
-                        )
-                    }
-                }
-                else -> {
-                    val chapter = uiState.epubBook?.chapters?.getOrNull(uiState.currentUnit)
-                    if (chapter != null) {
-                        val listState = rememberLazyListState()
-                        LaunchedEffect(uiState.currentUnit) {
-                            listState.scrollToItem(0)
+            val readerViewKey = when {
+                uiState.isLoading -> "loading"
+                uiState.errorMessage != null -> "error"
+                isPdf -> "pdf_${uiState.pdfViewMode.name}_${uiState.currentUnit}"
+                isCbz -> "cbz_${uiState.currentUnit}"
+                else -> "epub_${uiState.currentUnit}"
+            }
+
+            AnimatedContent(
+                targetState = readerViewKey,
+                transitionSpec = FoliumMotion.contentTransition(),
+                modifier = Modifier.fillMaxSize(),
+                label = "reader_viewport_transition"
+            ) { activeViewKey ->
+                when {
+                    activeViewKey == "loading" -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         }
+                    }
+                    activeViewKey == "error" -> {
                         Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.TopCenter
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(32.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier
-                                    .widthIn(max = 680.dp)
-                                    .fillMaxSize(),
-                                contentPadding = PaddingValues(
-                                    start = 24.dp,
-                                    end = 24.dp,
-                                    top = 24.dp,
-                                    bottom = 48.dp
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            Text(
+                                text = uiState.errorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    activeViewKey.startsWith("pdf_") -> {
+                        if (uiState.pdfViewMode == PdfViewMode.PAGE) {
+                            PdfPageViewer(
+                                uiState = uiState,
+                                appTheme = prefs.appTheme,
+                                applyDarkFilter = prefs.isDarkMode && prefs.pdfDarkFilter,
+                                onSwitchToTextSelection = { viewModel.setPdfViewMode(PdfViewMode.TEXT) }
+                            )
+                        } else {
+                            PdfTextReflowViewer(
+                                paragraphs = uiState.pdfPageParagraphs,
+                                fontSizeSp = prefs.fontSizeSp,
+                                lineHeightMultiplier = prefs.lineHeightMultiplier,
+                                isDarkMode = prefs.isDarkMode,
+                                annotationsInUnit = annotationsInUnit,
+                                activeSelection = uiState.activeSelection,
+                                onTapWord = { blockIdx, text, offset ->
+                                    viewModel.selectAtOffset(blockIdx, text, offset, SelectionGranularity.WORD)
+                                },
+                                onDoubleTapSentence = { blockIdx, text, offset ->
+                                    viewModel.selectAtOffset(blockIdx, text, offset, SelectionGranularity.SENTENCE)
+                                },
+                                onUpdateRange = { blockIdx, text, newRange ->
+                                    viewModel.updateSelectionRange(blockIdx, text, newRange)
+                                },
+                                onBackToPageMode = { viewModel.setPdfViewMode(PdfViewMode.PAGE) }
+                            )
+                        }
+                    }
+                    activeViewKey.startsWith("cbz_") -> {
+                        CbzPageViewer(uiState = uiState)
+                    }
+                    else -> {
+                        val chapter = uiState.epubBook?.chapters?.getOrNull(uiState.currentUnit)
+                        if (chapter != null) {
+                            val listState = rememberLazyListState()
+                            LaunchedEffect(uiState.currentUnit) {
+                                listState.scrollToItem(0)
+                            }
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.TopCenter
                             ) {
-                                item(key = "hint_banner") {
-                                    Text(
-                                        text = s.readerHint,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                itemsIndexed(
-                                    items = chapter.blocks,
-                                    key = { idx, _ -> "${uiState.currentUnit}_$idx" }
-                                ) { idx, block ->
-                                    SelectableReaderParagraph(
-                                        blockIndex = idx,
-                                        text = block.text,
-                                        blockType = block.type,
-                                        fontSizeSp = prefs.fontSizeSp,
-                                        lineHeightMultiplier = prefs.lineHeightMultiplier,
-                                        isDarkMode = prefs.isDarkMode,
-                                        annotationsInUnit = annotationsInUnit,
-                                        activeSelection = uiState.activeSelection,
-                                        onTapWord = { offset ->
-                                            viewModel.selectAtOffset(idx, block.text, offset, SelectionGranularity.WORD)
-                                        },
-                                        onDoubleTapSentence = { offset ->
-                                            viewModel.selectAtOffset(idx, block.text, offset, SelectionGranularity.SENTENCE)
-                                        },
-                                        onUpdateRange = { newRange ->
-                                            viewModel.updateSelectionRange(idx, block.text, newRange)
-                                        }
-                                    )
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier
+                                        .widthIn(max = 680.dp)
+                                        .fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = 24.dp,
+                                        end = 24.dp,
+                                        top = 24.dp,
+                                        bottom = 48.dp
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    item(key = "hint_banner") {
+                                        Text(
+                                            text = s.readerHint,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    itemsIndexed(
+                                        items = chapter.blocks,
+                                        key = { idx, _ -> "${uiState.currentUnit}_$idx" }
+                                    ) { idx, block ->
+                                        SelectableReaderParagraph(
+                                            blockIndex = idx,
+                                            text = block.text,
+                                            blockType = block.type,
+                                            fontSizeSp = prefs.fontSizeSp,
+                                            lineHeightMultiplier = prefs.lineHeightMultiplier,
+                                            isDarkMode = prefs.isDarkMode,
+                                            annotationsInUnit = annotationsInUnit,
+                                            activeSelection = uiState.activeSelection,
+                                            onTapWord = { offset ->
+                                                viewModel.selectAtOffset(idx, block.text, offset, SelectionGranularity.WORD)
+                                            },
+                                            onDoubleTapSentence = { offset ->
+                                                viewModel.selectAtOffset(idx, block.text, offset, SelectionGranularity.SENTENCE)
+                                            },
+                                            onUpdateRange = { newRange ->
+                                                viewModel.updateSelectionRange(idx, block.text, newRange)
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = prefs.tapTurnPagesEnabled &&
+                    prefs.hasSeenTapZonesGuide &&
+                    !uiState.isLoading &&
+                    uiState.errorMessage == null &&
+                    uiState.activeSelection == null,
+                enter = FoliumMotion.panelEnter,
+                exit = FoliumMotion.panelExit,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                CustomTapZoneOverlay(
+                    config = prefs.tapZoneConfig,
+                    canGoPrev = uiState.currentUnit > 0,
+                    canGoNext = uiState.currentUnit < uiState.totalUnits - 1,
+                    onPrev = viewModel::previousUnit,
+                    onNext = viewModel::nextUnit
+                )
+            }
+
+            AnimatedVisibility(
+                visible = prefs.tapTurnPagesEnabled &&
+                    !prefs.hasSeenTapZonesGuide &&
+                    !uiState.isLoading &&
+                    uiState.errorMessage == null,
+                enter = FoliumMotion.panelEnter,
+                exit = FoliumMotion.panelExit,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                TapZoneEditorOverlay(
+                    initialConfig = prefs.tapZoneConfig,
+                    onConfirm = viewModel::saveTapZoneAndDismissGuide
+                )
             }
         }
     }
@@ -488,7 +570,7 @@ fun ReaderScreen(
 
     // TOC Sheet
     if (showTocSheet) {
-        val tocItems = if (isPdf) {
+        val tocItems = if (isPdf || isCbz) {
             (1..uiState.totalUnits).map { s.pageLabel(it) }
         } else {
             uiState.epubBook?.chapters?.mapIndexed { index, ch ->
@@ -496,7 +578,7 @@ fun ReaderScreen(
             }.orEmpty()
         }
         TocSheet(
-            title = if (isPdf) s.goToPageTitle else s.tocTitle,
+            title = if (isPdf || isCbz) s.goToPageTitle else s.tocTitle,
             items = tocItems,
             currentIndex = uiState.currentUnit,
             onSelectIndex = viewModel::goToUnit,
@@ -510,10 +592,19 @@ fun ReaderScreen(
         ReaderSettingsSheet(
             preferences = prefs,
             isPdf = isPdf,
+            isCbz = isCbz,
+            isFavorite = book?.isFavorite == true,
             availability = availability,
+            onToggleFavorite = viewModel::toggleFavorite,
             onSelectLanguage = viewModel::setAppLanguage,
-            onToggleDarkMode = viewModel::toggleDarkMode,
+            onSelectTheme = viewModel::setAppTheme,
             onTogglePdfDarkFilter = viewModel::setPdfDarkFilter,
+            onToggleTapTurnPages = viewModel::setTapTurnPagesEnabled,
+            onTransparencyChange = viewModel::setTapZoneTransparency,
+            onShowTapZonesGuide = {
+                viewModel.resetTapZonesGuide()
+                showSettingsSheet = false
+            },
             onAdjustFontSize = viewModel::adjustFontSize,
             onSetLineHeight = viewModel::setLineHeight,
             onOpenTranslatorPicker = {
@@ -571,8 +662,65 @@ fun ReaderScreen(
 }
 
 @Composable
+private fun CbzPageViewer(uiState: ReaderUiState) {
+    val s = LocalFolioStrings.current
+    var scale by remember(uiState.currentUnit) { mutableFloatStateOf(1f) }
+    var offset by remember(uiState.currentUnit) { mutableStateOf(Offset.Zero) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .background(MaterialTheme.colorScheme.background)
+            .pointerInput(uiState.currentUnit) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    val newScale = (scale * zoom).coerceIn(1f, 3.8f)
+                    scale = newScale
+                    offset = if (newScale <= 1.01f) Offset.Zero else offset + pan
+                }
+            }
+            .pointerInput(uiState.currentUnit) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        if (scale > 1.2f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2f
+                        }
+                    }
+                )
+            }
+    ) {
+        val bitmap = uiState.cbzBitmap
+        if (uiState.isCbzPageLoading && bitmap == null) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center),
+                color = MaterialTheme.colorScheme.primary
+            )
+        } else if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = s.pageLabel(uiState.currentUnit + 1),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    }
+            )
+        }
+    }
+}
+
+@Composable
 private fun PdfPageViewer(
     uiState: ReaderUiState,
+    appTheme: AppTheme,
     applyDarkFilter: Boolean,
     onSwitchToTextSelection: () -> Unit
 ) {
@@ -611,11 +759,16 @@ private fun PdfPageViewer(
                 color = MaterialTheme.colorScheme.primary
             )
         } else if (bitmap != null) {
+            val activePdfFilter = when {
+                applyDarkFilter -> ColorFilter.colorMatrix(MatteDarkPdfMatrix)
+                appTheme == AppTheme.MOSS -> ColorFilter.colorMatrix(MatteMossPdfMatrix)
+                else -> null
+            }
             Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = "Página ${uiState.currentUnit + 1}",
                 contentScale = ContentScale.Fit,
-                colorFilter = if (applyDarkFilter) ColorFilter.colorMatrix(MatteDarkPdfMatrix) else null,
+                colorFilter = activePdfFilter,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(12.dp)

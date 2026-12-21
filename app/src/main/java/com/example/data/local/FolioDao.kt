@@ -4,8 +4,10 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.example.data.model.AnnotationEntity
+import com.example.data.model.AnnotationWithBook
 import com.example.data.model.BookEntity
 import com.example.data.model.BookWithAnnotationCount
 import kotlinx.coroutines.flow.Flow
@@ -45,14 +47,45 @@ interface FolioDao {
     @Query("UPDATE books SET totalUnits = :totalUnits WHERE id = :bookId")
     suspend fun updateTotalUnits(bookId: Long, totalUnits: Int)
 
+    @Query("SELECT * FROM books")
+    suspend fun getAllBooks(): List<BookEntity>
+
+    @Query("SELECT * FROM books WHERE isStarter = 1")
+    suspend fun getStarterBooks(): List<BookEntity>
+
+    @Query("UPDATE books SET isFavorite = :isFavorite WHERE id = :bookId")
+    suspend fun setFavorite(bookId: Long, isFavorite: Boolean)
+
+    @Query("UPDATE books SET librarySection = :section WHERE id = :bookId")
+    suspend fun setLibrarySection(bookId: Long, section: String)
+
+    @Query("UPDATE books SET coverPath = :coverPath WHERE id = :bookId")
+    suspend fun updateCoverPath(bookId: Long, coverPath: String?)
+
+    @Query("UPDATE books SET title = :title, coverPath = :coverPath WHERE id = :bookId")
+    suspend fun updateStarterBookMeta(bookId: Long, title: String, coverPath: String?)
+
     @Query("DELETE FROM books WHERE id = :bookId")
     suspend fun deleteBookById(bookId: Long)
+
+    @Query("DELETE FROM books WHERE isStarter = 1")
+    suspend fun deleteStarterBooks()
 
     @Query("SELECT * FROM annotations WHERE bookId = :bookId ORDER BY unitIndex ASC, createdAt DESC")
     fun observeAnnotationsForBook(bookId: Long): Flow<List<AnnotationEntity>>
 
+    @Query("SELECT * FROM annotations WHERE bookId = :bookId")
+    suspend fun getAnnotationsForBookOnce(bookId: Long): List<AnnotationEntity>
+
     @Query("SELECT * FROM annotations ORDER BY createdAt DESC")
     fun observeAllAnnotations(): Flow<List<AnnotationEntity>>
+
+    @Query("SELECT * FROM annotations ORDER BY updatedAt DESC")
+    suspend fun getAllAnnotationsOnce(): List<AnnotationEntity>
+
+    @Transaction
+    @Query("SELECT * FROM annotations ORDER BY updatedAt DESC")
+    fun observeAllAnnotationsWithBooks(): Flow<List<AnnotationWithBook>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAnnotation(annotation: AnnotationEntity): Long

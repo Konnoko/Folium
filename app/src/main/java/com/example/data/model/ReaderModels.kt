@@ -8,7 +8,8 @@ import androidx.room.PrimaryKey
 
 enum class DocumentFormat(val label: String, val extension: String) {
     PDF("PDF", "pdf"),
-    EPUB("EPUB", "epub");
+    EPUB("EPUB", "epub"),
+    CBZ("CBZ", "cbz");
 
     companion object {
         fun fromString(value: String): DocumentFormat =
@@ -44,8 +45,11 @@ enum class AppLanguage(val id: String, val label: String) {
     EN("en", "English");
 
     companion object {
+        fun deviceDefault(): AppLanguage =
+            if (java.util.Locale.getDefault().language.equals("es", ignoreCase = true)) ES else EN
+
         fun fromId(id: String): AppLanguage =
-            entries.firstOrNull { it.id == id } ?: ES
+            entries.firstOrNull { it.id == id } ?: EN
     }
 }
 
@@ -59,23 +63,114 @@ enum class LibraryViewMode(val id: String) {
     }
 }
 
+enum class AppTheme(val id: String) {
+    LIGHT("light"),
+    MOSS("moss"),
+    DARK("dark");
+
+    companion object {
+        fun fromId(id: String): AppTheme =
+            entries.firstOrNull { it.id == id } ?: LIGHT
+    }
+}
+
+enum class LibrarySection(val id: String) {
+    BOOKS("BOOKS"),
+    MANGA("MANGA");
+
+    companion object {
+        fun fromId(id: String?): LibrarySection =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: BOOKS
+    }
+}
+
+enum class TapZoneShape(val id: String) {
+    RECTANGLE("rectangle"),
+    ROUNDED("rounded"),
+    PILL("pill");
+
+    companion object {
+        fun fromId(id: String): TapZoneShape =
+            entries.firstOrNull { it.id == id } ?: RECTANGLE
+    }
+}
+
+data class SingleTapZone(
+    val xFraction: Float,
+    val yFraction: Float,
+    val widthFraction: Float,
+    val heightFraction: Float,
+    val shape: TapZoneShape = TapZoneShape.RECTANGLE
+) {
+    fun clamped(): SingleTapZone {
+        val w = widthFraction.coerceIn(0.05f, 0.92f)
+        val h = heightFraction.coerceIn(0.06f, 0.92f)
+        // Allow up to 75% of the zone to sit outside screen edges
+        val x = xFraction.coerceIn(-w * 0.75f, 1f - w * 0.25f)
+        val y = yFraction.coerceIn(-h * 0.75f, 1f - h * 0.25f)
+        return copy(xFraction = x, yFraction = y, widthFraction = w, heightFraction = h)
+    }
+}
+
+data class TapZoneConfig(
+    val prevZone: SingleTapZone = defaultPrevZone(),
+    val nextZone: SingleTapZone = defaultNextZone(),
+    val transparencyPercent: Float = 100f
+) {
+    fun clamped(): TapZoneConfig = TapZoneConfig(
+        prevZone = prevZone.clamped(),
+        nextZone = nextZone.clamped(),
+        transparencyPercent = transparencyPercent.coerceIn(0f, 100f)
+    )
+
+    companion object {
+        fun defaultPrevZone() = SingleTapZone(
+            xFraction = 0.015f,
+            yFraction = 0.20f,
+            widthFraction = 0.075f,
+            heightFraction = 0.60f,
+            shape = TapZoneShape.RECTANGLE
+        )
+
+        fun defaultNextZone() = SingleTapZone(
+            xFraction = 0.910f,
+            yFraction = 0.20f,
+            widthFraction = 0.075f,
+            heightFraction = 0.60f,
+            shape = TapZoneShape.RECTANGLE
+        )
+    }
+}
+
 data class ReaderPreferences(
-    val isDarkMode: Boolean = false,
+    val appTheme: AppTheme = AppTheme.LIGHT,
     val fontSizeSp: Float = 18f,
     val lineHeightMultiplier: Float = 1.55f,
     val translatorPreference: TranslatorPreference = TranslatorPreference.ASK,
     val pdfDarkFilter: Boolean = true,
-    val appLanguage: AppLanguage = AppLanguage.ES,
-    val libraryViewMode: LibraryViewMode = LibraryViewMode.LIST
-)
+    val appLanguage: AppLanguage = AppLanguage.deviceDefault(),
+    val libraryViewMode: LibraryViewMode = LibraryViewMode.LIST,
+    val tapTurnPagesEnabled: Boolean = true,
+    val hasSeenTapZonesGuide: Boolean = false,
+    val tapZoneConfig: TapZoneConfig = TapZoneConfig(),
+    val autoScanFoliumFolder: Boolean = true,
+    val foliumFolderUri: String? = null,
+    val hasCompletedOnboarding: Boolean = false
+) {
+    val isDarkMode: Boolean
+        get() = appTheme == AppTheme.DARK
+}
 
 @Entity(tableName = "books")
 data class BookEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val author: String,
-    val format: String, // "PDF" or "EPUB"
+    val format: String, // "PDF", "EPUB", or "CBZ"
+    val librarySection: String = LibrarySection.BOOKS.id, // "BOOKS" or "MANGA"
     val localPath: String,
+    val coverPath: String? = null,
+    val isFavorite: Boolean = false,
     val totalUnits: Int = 1,
     val currentUnit: Int = 0,
     val addedAt: Long = System.currentTimeMillis(),
@@ -84,6 +179,9 @@ data class BookEntity(
 ) {
     val documentFormat: DocumentFormat
         get() = DocumentFormat.fromString(format)
+
+    val section: LibrarySection
+        get() = LibrarySection.fromId(librarySection)
 
     val progressFraction: Float
         get() = if (totalUnits <= 1) {
@@ -120,4 +218,13 @@ data class AnnotationEntity(
 data class BookWithAnnotationCount(
     @Embedded val book: BookEntity,
     val annotationCount: Int
+)
+
+data class AnnotationWithBook(
+    @Embedded val annotation: AnnotationEntity,
+    @androidx.room.Relation(
+        parentColumn = "bookId",
+        entityColumn = "id"
+    )
+    val book: BookEntity
 )

@@ -1,11 +1,14 @@
 package com.example.reader
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Xml
 import androidx.core.text.HtmlCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.net.URLDecoder
 import java.util.zip.ZipFile
@@ -53,6 +56,69 @@ object EpubEngine {
 
     suspend fun loadBook(file: File): EpubBook = withContext(Dispatchers.IO) {
         parseBook(file, loadContent = true)
+    }
+
+    suspend fun extractCoverThumbnail(file: File, targetCoverFile: File): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val bitmap = ZipFile(file).use { zip ->
+                val opfPath = findOpfPath(zip) ?: fallbackOpfPath(zip)
+                val opfBaseDir = opfPath?.substringBeforeLast('/', "")?.let {
+                    if (it.isEmpty()) "" else "$it/"
+                } ?: ""
+
+                var coverHref: String? = null
+                if (opfPath != null) {
+                    zip.getEntry(opfPath)?.let { opfEntry ->
+                        zip.getInputStream(opfEntry).use { stream ->
+                            val opf = parseOpf(stream)
+                            coverHref = opf.coverHref
+                                ?: opf.coverId?.let { opf.manifest[it] }
+                                ?: opf.manifest.entries.firstOrNull { (id, href) ->
+                                    (id.contains("cover", ignoreCase = true) || href.contains("cover", ignoreCase = true)) &&
+                                        isImagePath(href)
+                                }?.value
+                        }
+                    }
+                }
+
+                val candidatePath = coverHref?.let { resolveZipPath(opfBaseDir, it) }
+                    ?: zip.entries().asSequence()
+                        .map { it.name }
+                        .filter { isImagePath(it) }
+                        .sortedWith(compareByDescending<String> { it.contains("cover", ignoreCase = true) }.thenBy { it })
+                        .firstOrNull()
+                    ?: return@use null
+
+                val entry = zip.getEntry(candidatePath)
+                    ?: zip.getEntry(URLDecoder.decode(candidatePath, "UTF-8"))
+                    ?: return@use null
+
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                zip.getInputStream(entry).use { BitmapFactory.decodeStream(it, null, bounds) }
+                val w = bounds.outWidth
+                val h = bounds.outHeight
+                if (w <= 0 || h <= 0) return@use null
+
+                var sample = 1
+                while ((w / sample) > 480 || (h / sample) > 480) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                zip.getInputStream(entry).use { BitmapFactory.decodeStream(it, null, opts) }
+            } ?: return@runCatching false
+
+            targetCoverFile.parentFile?.mkdirs()
+            FileOutputStream(targetCoverFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
+            }
+            bitmap.recycle()
+            targetCoverFile.exists() && targetCoverFile.length() > 0L
+        }.getOrDefault(false)
+    }
+
+    private fun isImagePath(path: String): Boolean {
+        val ext = path.substringAfterLast('.', "").lowercase()
+        return ext in setOf("jpg", "jpeg", "png", "webp")
     }
 
     private fun parseBook(file: File, loadContent: Boolean): EpubBook {
@@ -187,7 +253,9 @@ object EpubEngine {
         val manifest: Map<String, String>,
         val spineIds: List<String>,
         val ncxId: String?,
-        val navHref: String?
+        val navHref: String?,
+        val coverId: String?,
+        val coverHref: String?
     )
 
     private fun parseOpf(stream: InputStream): OpfParseResult {
@@ -201,6 +269,8 @@ object EpubEngine {
         val spineIds = mutableListOf<String>()
         var ncxId: String? = null
         var navHref: String? = null
+        var coverId: String? = null
+        var coverHref: String? = null
 
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
@@ -215,6 +285,13 @@ object EpubEngine {
                         val text = runCatching { parser.nextText().trim() }.getOrDefault("")
                         if (text.isNotBlank() && author.isBlank()) author = text
                     }
+                    "meta" -> {
+                        val name = parser.getAttributeValue(null, "name")
+                        val content = parser.getAttributeValue(null, "content")
+                        if (name.equals("cover", ignoreCase = true) && !content.isNullOrBlank()) {
+                            coverId = content
+                        }
+                    }
                     "item" -> {
                         val id = parser.getAttributeValue(null, "id")
                         val href = parser.getAttributeValue(null, "href")
@@ -223,6 +300,9 @@ object EpubEngine {
                             manifest[id] = href
                             if (props.contains("nav", ignoreCase = true)) {
                                 navHref = href
+                            }
+                            if (props.contains("cover-image", ignoreCase = true) && isImagePath(href)) {
+                                coverHref = href
                             }
                         }
                     }
@@ -240,7 +320,7 @@ object EpubEngine {
             }
             event = parser.next()
         }
-        return OpfParseResult(title, author, manifest, spineIds, ncxId, navHref)
+        return OpfParseResult(title, author, manifest, spineIds, ncxId, navHref, coverId, coverHref)
     }
 
     private fun parseNcxToc(stream: InputStream, tocTitles: MutableMap<String, String>) {

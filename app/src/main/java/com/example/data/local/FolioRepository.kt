@@ -4,9 +4,13 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.data.model.AnnotationEntity
+import com.example.data.model.AnnotationWithBook
+import com.example.data.model.AppLanguage
 import com.example.data.model.BookEntity
 import com.example.data.model.BookWithAnnotationCount
 import com.example.data.model.DocumentFormat
+import com.example.data.model.LibrarySection
+import com.example.reader.CbzEngine
 import com.example.reader.EpubEngine
 import com.example.reader.PdfEngine
 import com.example.reader.StarterDocumentsGenerator
@@ -16,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.UUID
 
 class FolioRepository(
@@ -24,10 +29,22 @@ class FolioRepository(
     private val preferencesRepository: PreferencesRepository
 ) {
 
+    private val folderManager = FoliumFolderManager(context)
+
+    private companion object {
+        const val CURRENT_STARTER_VERSION = 7
+        const val STARTER_FILE_NAME = "starter_folium_showcase.epub"
+    }
+
     private val booksDir: File
         get() = File(context.filesDir, "books").apply { mkdirs() }
 
+    private val coversDir: File
+        get() = File(context.filesDir, "covers").apply { mkdirs() }
+
     val booksWithCounts: Flow<List<BookWithAnnotationCount>> = dao.observeBooksWithCounts()
+
+    val allAnnotationsWithBooks: Flow<List<AnnotationWithBook>> = dao.observeAllAnnotationsWithBooks()
 
     fun observeBook(bookId: Long): Flow<BookEntity?> = dao.observeBook(bookId)
 
@@ -35,107 +52,237 @@ class FolioRepository(
         dao.observeAnnotationsForBook(bookId)
 
     suspend fun ensureStarterLibrarySeeded() = withContext(Dispatchers.IO) {
-        val alreadySeeded = preferencesRepository.isStarterSeeded.first()
-        if (alreadySeeded || dao.getBookCount() > 0) {
-            preferencesRepository.markStarterSeeded()
-            return@withContext
+        val currentVersion = preferencesRepository.starterVersion.first()
+        val currentLanguage = preferencesRepository.preferences.first().appLanguage
+
+        if (currentVersion < CURRENT_STARTER_VERSION) {
+            // Remove legacy starter documents and covers
+            dao.getStarterBooks().forEach { legacy ->
+                runCatching { File(legacy.localPath).delete() }
+                legacy.coverPath?.let { runCatching { File(it).delete() } }
+            }
+            dao.deleteStarterBooks()
+            runCatching { File(booksDir, "starter_essays_quiet_reading.epub").delete() }
+            runCatching { File(booksDir, "starter_cuaderno_mate.pdf").delete() }
+            runCatching { File(booksDir, "starter_folio_showcase.epub").delete() }
+
+            val showcaseFile = File(booksDir, STARTER_FILE_NAME)
+            runCatching { showcaseFile.delete() }
+            StarterDocumentsGenerator.createFoliumShowcaseEpub(showcaseFile, currentLanguage)
+
+            val coverFile = File(coversDir, "cover_starter_${currentLanguage.id}.jpg")
+            val hasCover = EpubEngine.extractCoverThumbnail(showcaseFile, coverFile)
+            val epubMeta = EpubEngine.extractMetadata(showcaseFile)
+
+            val bookId = dao.insertBook(
+                BookEntity(
+                    title = epubMeta.title,
+                    author = epubMeta.author,
+                    format = DocumentFormat.EPUB.name,
+                    librarySection = LibrarySection.BOOKS.id,
+                    localPath = showcaseFile.absolutePath,
+                    coverPath = if (hasCover) coverFile.absolutePath else null,
+                    totalUnits = epubMeta.chapterCount,
+                    currentUnit = 0,
+                    isStarter = true
+                )
+            )
+
+            dao.insertAnnotation(
+                AnnotationEntity(
+                    bookId = bookId,
+                    unitIndex = 0,
+                    unitLabel = if (currentLanguage == AppLanguage.EN) "Ch. 1" else "Cap. 1",
+                    selectedText = StarterDocumentsGenerator.starterAnnotationQuote(currentLanguage),
+                    note = StarterDocumentsGenerator.starterAnnotationNote(currentLanguage),
+                    toneId = "sage"
+                )
+            )
+
+            preferencesRepository.markStarterVersion(CURRENT_STARTER_VERSION)
         }
 
-        val epubFile = File(booksDir, "starter_essays_quiet_reading.epub")
-        StarterDocumentsGenerator.createStarterEpub(epubFile)
-        val epubMeta = EpubEngine.extractMetadata(epubFile)
-        val epubId = dao.insertBook(
-            BookEntity(
-                title = epubMeta.title,
-                author = epubMeta.author,
-                format = DocumentFormat.EPUB.name,
-                localPath = epubFile.absolutePath,
-                totalUnits = epubMeta.chapterCount,
-                currentUnit = 0,
-                isStarter = true
-            )
-        )
+        // Lazily backfill missing covers for any existing user-imported books
+        backfillMissingCovers()
 
-        dao.insertAnnotation(
-            AnnotationEntity(
-                bookId = epubId,
-                unitIndex = 0,
-                unitLabel = "Cap. 1",
-                selectedText = "Simplicity is not the absence of detail; it is the deliberate removal of everything that competes with thought.",
-                note = "Idea central para lectura sin distracciones.",
-                toneId = "sand"
-            )
-        )
-
-        val pdfFile = File(booksDir, "starter_cuaderno_mate.pdf")
-        StarterDocumentsGenerator.createStarterPdf(pdfFile)
-        val pdfMeta = PdfEngine.extractMetadata(context, pdfFile)
-        dao.insertBook(
-            BookEntity(
-                title = "Cuaderno de Tipografía Mate",
-                author = "Guía Folio",
-                format = DocumentFormat.PDF.name,
-                localPath = pdfFile.absolutePath,
-                totalUnits = pdfMeta.pageCount,
-                currentUnit = 0,
-                lastOpenedAt = System.currentTimeMillis() - 1000L,
-                isStarter = true
-            )
-        )
-
-        preferencesRepository.markStarterSeeded()
+        // Ensure the Folium folder exists and contains the current library metadata backup
+        folderManager.ensureFoliumWorkspaceCreated()
+        syncBackupToFoliumFolder()
     }
 
-    suspend fun importDocument(uri: Uri): Result<BookEntity> = withContext(Dispatchers.IO) {
+    suspend fun syncStarterGuideLanguage(language: AppLanguage) = withContext(Dispatchers.IO) {
+        val starterBooks = dao.getStarterBooks()
+        if (starterBooks.isEmpty()) return@withContext
+
+        starterBooks.forEach { starter ->
+            val file = File(starter.localPath)
+            StarterDocumentsGenerator.createFoliumShowcaseEpub(file, language)
+
+            val newCover = File(coversDir, "cover_starter_${language.id}.jpg")
+            val hasCover = EpubEngine.extractCoverThumbnail(file, newCover)
+            if (starter.coverPath != newCover.absolutePath) {
+                starter.coverPath?.let { runCatching { File(it).delete() } }
+            }
+
+            val newTitle = StarterDocumentsGenerator.starterTitle(language)
+            dao.updateStarterBookMeta(
+                bookId = starter.id,
+                title = newTitle,
+                coverPath = if (hasCover) newCover.absolutePath else null
+            )
+
+            // Keep the default starter sample annotation in sync if user hasn't customized it
+            val annotations = dao.getAnnotationsForBookOnce(starter.id)
+            val defaultQuoteEs = StarterDocumentsGenerator.starterAnnotationQuote(AppLanguage.ES)
+            val defaultQuoteEn = StarterDocumentsGenerator.starterAnnotationQuote(AppLanguage.EN)
+            annotations.firstOrNull {
+                it.selectedText == defaultQuoteEs || it.selectedText == defaultQuoteEn
+            }?.let { ann ->
+                dao.updateAnnotation(
+                    ann.copy(
+                        unitLabel = if (language == AppLanguage.EN) "Ch. 1" else "Cap. 1",
+                        selectedText = StarterDocumentsGenerator.starterAnnotationQuote(language),
+                        note = StarterDocumentsGenerator.starterAnnotationNote(language)
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun backfillMissingCovers() {
+        val books = dao.getAllBooks()
+        books.filter { it.coverPath.isNullOrBlank() || !File(it.coverPath).exists() }.forEach { book ->
+            val docFile = File(book.localPath)
+            if (!docFile.exists()) return@forEach
+            val coverFile = File(coversDir, "cover_${book.id}_${docFile.nameWithoutExtension}.jpg")
+            val extracted = extractCover(book.documentFormat, docFile, coverFile)
+            if (extracted) {
+                dao.updateCoverPath(book.id, coverFile.absolutePath)
+            }
+        }
+    }
+
+    private suspend fun extractCover(
+        format: DocumentFormat,
+        docFile: File,
+        coverFile: File
+    ): Boolean = when (format) {
+        DocumentFormat.PDF -> PdfEngine.extractCoverThumbnail(docFile, coverFile)
+        DocumentFormat.EPUB -> EpubEngine.extractCoverThumbnail(docFile, coverFile)
+        DocumentFormat.CBZ -> CbzEngine.extractCoverThumbnail(docFile, coverFile)
+    }
+
+    suspend fun importDocument(
+        uri: Uri,
+        targetSection: LibrarySection? = null
+    ): Result<BookEntity> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
             val displayName = resolveDisplayName(uri) ?: "Documento_${System.currentTimeMillis()}"
             val mime = resolver.getType(uri).orEmpty().lowercase()
 
             val format = when {
+                displayName.endsWith(".cbz", ignoreCase = true) ||
+                    mime.contains("comicbook") ||
+                    mime.contains("x-cbz") ->
+                    DocumentFormat.CBZ
                 displayName.endsWith(".epub", ignoreCase = true) || mime.contains("epub") ->
                     DocumentFormat.EPUB
                 displayName.endsWith(".pdf", ignoreCase = true) || mime.contains("pdf") ->
                     DocumentFormat.PDF
-                else -> throw IllegalArgumentException("Formato no compatible. Selecciona un archivo .pdf o .epub.")
+                else -> throw IllegalArgumentException("Formato no compatible. Selecciona un archivo .pdf, .epub o .cbz.")
             }
 
-            val destFile = File(booksDir, "${UUID.randomUUID()}.${format.extension}")
-            resolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(destFile).use { output ->
-                    input.copyTo(output)
-                }
+            val resolvedSection = targetSection ?: if (format == DocumentFormat.CBZ) {
+                LibrarySection.MANGA
+            } else {
+                LibrarySection.BOOKS
+            }
+
+            val imported = resolver.openInputStream(uri)?.use { stream ->
+                importFromStream(
+                    input = stream,
+                    displayName = displayName,
+                    format = format,
+                    section = resolvedSection
+                )
             } ?: throw IllegalStateException("No se pudo abrir el archivo seleccionado.")
 
-            val baseTitle = displayName.substringBeforeLast('.').ifBlank { "Sin título" }
-            val entity = when (format) {
-                DocumentFormat.PDF -> {
-                    val meta = PdfEngine.extractMetadata(context, destFile)
-                    val resolvedTitle = if (meta.title.startsWith(destFile.nameWithoutExtension)) baseTitle else meta.title
-                    BookEntity(
-                        title = resolvedTitle,
-                        author = meta.author,
-                        format = format.name,
-                        localPath = destFile.absolutePath,
-                        totalUnits = meta.pageCount
-                    )
-                }
-                DocumentFormat.EPUB -> {
-                    val meta = EpubEngine.extractMetadata(destFile)
-                    val resolvedTitle = if (meta.title.startsWith(destFile.nameWithoutExtension)) baseTitle else meta.title
-                    BookEntity(
-                        title = resolvedTitle,
-                        author = meta.author,
-                        format = format.name,
-                        localPath = destFile.absolutePath,
-                        totalUnits = meta.chapterCount
-                    )
-                }
-            }
-
-            val newId = dao.insertBook(entity)
-            entity.copy(id = newId)
+            syncBackupToFoliumFolder()
+            imported
         }
+    }
+
+    private suspend fun importFromStream(
+        input: InputStream,
+        displayName: String,
+        format: DocumentFormat,
+        section: LibrarySection
+    ): BookEntity {
+        val idPrefix = UUID.randomUUID().toString()
+        val destFile = File(booksDir, "$idPrefix.${format.extension}")
+        FileOutputStream(destFile).use { output ->
+            input.copyTo(output)
+        }
+
+        val coverFile = File(coversDir, "$idPrefix.jpg")
+        val hasCover = extractCover(format, destFile, coverFile)
+        val resolvedCover = if (hasCover) coverFile.absolutePath else null
+
+        val baseTitle = displayName.substringBeforeLast('.').ifBlank { "Sin título" }
+        val entity = when (format) {
+            DocumentFormat.PDF -> {
+                val meta = PdfEngine.extractMetadata(context, destFile)
+                val resolvedTitle = if (meta.title.startsWith(destFile.nameWithoutExtension)) baseTitle else meta.title
+                BookEntity(
+                    title = resolvedTitle,
+                    author = meta.author,
+                    format = format.name,
+                    librarySection = section.id,
+                    localPath = destFile.absolutePath,
+                    coverPath = resolvedCover,
+                    totalUnits = meta.pageCount
+                )
+            }
+            DocumentFormat.EPUB -> {
+                val meta = EpubEngine.extractMetadata(destFile)
+                val resolvedTitle = if (meta.title.startsWith(destFile.nameWithoutExtension)) baseTitle else meta.title
+                BookEntity(
+                    title = resolvedTitle,
+                    author = meta.author,
+                    format = format.name,
+                    librarySection = section.id,
+                    localPath = destFile.absolutePath,
+                    coverPath = resolvedCover,
+                    totalUnits = meta.chapterCount
+                )
+            }
+            DocumentFormat.CBZ -> {
+                val meta = CbzEngine.extractMetadata(destFile)
+                BookEntity(
+                    title = baseTitle,
+                    author = meta.author,
+                    format = format.name,
+                    librarySection = section.id,
+                    localPath = destFile.absolutePath,
+                    coverPath = resolvedCover,
+                    totalUnits = meta.pageCount
+                )
+            }
+        }
+
+        val newId = dao.insertBook(entity)
+        return entity.copy(id = newId)
+    }
+
+    suspend fun toggleFavorite(bookId: Long, isFavorite: Boolean) {
+        dao.setFavorite(bookId, isFavorite)
+        syncBackupToFoliumFolder()
+    }
+
+    suspend fun moveBookToSection(bookId: Long, section: LibrarySection) {
+        dao.setLibrarySection(bookId, section.id)
+        syncBackupToFoliumFolder()
     }
 
     suspend fun updateBookProgress(bookId: Long, unitIndex: Int) {
@@ -148,7 +295,9 @@ class FolioRepository(
 
     suspend fun deleteBook(book: BookEntity) = withContext(Dispatchers.IO) {
         runCatching { File(book.localPath).delete() }
+        book.coverPath?.let { runCatching { File(it).delete() } }
         dao.deleteBookById(book.id)
+        syncBackupToFoliumFolder()
     }
 
     suspend fun addAnnotation(
@@ -169,14 +318,92 @@ class FolioRepository(
                 toneId = toneId
             )
         )
+        syncBackupToFoliumFolder()
     }
 
     suspend fun updateAnnotation(annotation: AnnotationEntity) {
         dao.updateAnnotation(annotation.copy(updatedAt = System.currentTimeMillis()))
+        syncBackupToFoliumFolder()
     }
 
     suspend fun deleteAnnotation(annotationId: Long) {
         dao.deleteAnnotationById(annotationId)
+        syncBackupToFoliumFolder()
+    }
+
+    suspend fun linkAndSetupFoliumFolder(treeUri: Uri): FoliumScanResult = withContext(Dispatchers.IO) {
+        val uriString = treeUri.toString()
+        preferencesRepository.setFoliumFolderUri(uriString)
+        folderManager.ensureSafFoliumSubfolders(uriString)
+        scanFoliumFolderForNewContent(forceScanAll = false)
+    }
+
+    suspend fun createOrSyncFoliumFolder(): FoliumScanResult = withContext(Dispatchers.IO) {
+        folderManager.ensureFoliumWorkspaceCreated()
+        val treeUri = preferencesRepository.preferences.first().foliumFolderUri
+        folderManager.ensureSafFoliumSubfolders(treeUri)
+        syncBackupToFoliumFolder()
+        scanFoliumFolderForNewContent(forceScanAll = false)
+    }
+
+    suspend fun scanFoliumFolderForNewContent(forceScanAll: Boolean = false): FoliumScanResult =
+        withContext(Dispatchers.IO) {
+            val prefs = preferencesRepository.preferences.first()
+            val treeUri = prefs.foliumFolderUri
+            val knownKeys = if (forceScanAll) emptySet() else preferencesRepository.getKnownFoliumFiles()
+            val existingBooks = dao.getAllBooks()
+            val existingKeys = existingBooks.map { "${it.title.lowercase()}|${it.format.lowercase()}" }.toMutableSet()
+
+            val discovered = folderManager.discoverFiles(treeUri)
+            val newImportedTitles = mutableListOf<String>()
+            val newKeysToRecord = mutableListOf<String>()
+
+            for (item in discovered) {
+                if (!forceScanAll && knownKeys.contains(item.sourceKey)) continue
+
+                val candidateTitle = item.displayName.substringBeforeLast('.').trim()
+                val titleFormatKey = "${candidateTitle.lowercase()}|${item.format.name.lowercase()}"
+                if (existingKeys.contains(titleFormatKey)) {
+                    newKeysToRecord += item.sourceKey
+                    continue
+                }
+
+                item.openStream()?.use { stream ->
+                    runCatching {
+                        val imported = importFromStream(
+                            input = stream,
+                            displayName = item.displayName,
+                            format = item.format,
+                            section = item.suggestedSection
+                        )
+                        newImportedTitles += imported.title
+                        existingKeys += "${imported.title.lowercase()}|${imported.format.lowercase()}"
+                    }
+                }
+                newKeysToRecord += item.sourceKey
+            }
+
+            if (newKeysToRecord.isNotEmpty()) {
+                preferencesRepository.addKnownFoliumFiles(newKeysToRecord)
+            }
+
+            syncBackupToFoliumFolder()
+
+            FoliumScanResult(
+                importedCount = newImportedTitles.size,
+                importedTitles = newImportedTitles,
+                folderDisplayPath = folderManager.resolveFolderDisplayPath(treeUri)
+            )
+        }
+
+    fun getFoliumFolderDisplayPath(treeUriString: String?): String =
+        folderManager.resolveFolderDisplayPath(treeUriString)
+
+    private suspend fun syncBackupToFoliumFolder() = withContext(Dispatchers.IO) {
+        val treeUri = preferencesRepository.preferences.first().foliumFolderUri
+        val books = dao.getAllBooks()
+        val annotations = dao.getAllAnnotationsOnce()
+        folderManager.writeLibraryBackup(books, annotations, treeUri)
     }
 
     private fun resolveDisplayName(uri: Uri): String? {
