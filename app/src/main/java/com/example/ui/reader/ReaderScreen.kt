@@ -163,7 +163,7 @@ fun ReaderScreen(
         showOcrCropSheet = true
     }
 
-    val executeCropOcr: (androidx.compose.ui.geometry.Rect) -> Unit = { cropRect ->
+    val executeCropOcr: (androidx.compose.ui.geometry.Rect) -> Unit = { normRect ->
         val bmp = activeCropBitmap
         if (bmp != null) {
             showOcrCropSheet = false
@@ -172,7 +172,7 @@ fun ReaderScreen(
             ocrErrorMessage = null
             ocrExtractedText = ""
             coroutineScope.launch {
-                ImageTextScanner.recognizeTextFromBitmap(context, bmp, cropRect)
+                ImageTextScanner.recognizeTextFromBitmap(context, bmp, normRect)
                     .onSuccess { text ->
                         ocrExtractedText = text
                         isOcrScanning = false
@@ -752,7 +752,6 @@ fun ReaderScreen(
         val cropBmp = activeCropBitmap
         if (cropBmp != null) {
             ImageOcrCropSheet(
-                pageBitmap = cropBmp,
                 isScanning = isOcrScanning,
                 onCropAndScan = executeCropOcr,
                 onDismiss = { showOcrCropSheet = false }

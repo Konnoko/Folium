@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import androidx.compose.ui.geometry.Rect
 import com.google.mlkit.common.sdkinternal.MlKitContext
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
@@ -38,13 +39,13 @@ object ImageTextScanner {
     suspend fun recognizeTextFromBitmap(
         context: Context,
         bitmap: Bitmap,
-        cropRect: androidx.compose.ui.geometry.Rect? = null
+        normCrop: Rect? = null
     ): Result<String> =
         withContext(Dispatchers.Default) {
             runCatching {
                 ensureMlKitReady(context)
-                val workingBitmap = if (cropRect != null) {
-                    cropBitmap(bitmap, cropRect)
+                val workingBitmap = if (normCrop != null) {
+                    cropBitmapNormalized(bitmap, normCrop)
                 } else {
                     bitmap
                 }
@@ -58,15 +59,15 @@ object ImageTextScanner {
             }
         }
 
-    private fun cropBitmap(source: Bitmap, crop: androidx.compose.ui.geometry.Rect): Bitmap {
+    private fun cropBitmapNormalized(source: Bitmap, norm: Rect): Bitmap {
         val srcW = source.width
         val srcH = source.height
-        val left = crop.left.toInt().coerceIn(0, srcW - 10)
-        val top = crop.top.toInt().coerceIn(0, srcH - 10)
-        val right = crop.right.toInt().coerceIn(left + 10, srcW)
-        val bottom = crop.bottom.toInt().coerceIn(top + 10, srcH)
-        val width = (right - left).coerceAtLeast(10)
-        val height = (bottom - top).coerceAtLeast(10)
+        val left = (norm.left * srcW).toInt().coerceIn(0, srcW - 20)
+        val top = (norm.top * srcH).toInt().coerceIn(0, srcH - 20)
+        val right = (norm.right * srcW).toInt().coerceIn(left + 20, srcW)
+        val bottom = (norm.bottom * srcH).toInt().coerceIn(top + 20, srcH)
+        val width = (right - left).coerceAtLeast(20)
+        val height = (bottom - top).coerceAtLeast(20)
 
         return Bitmap.createBitmap(source, left, top, width, height)
     }
