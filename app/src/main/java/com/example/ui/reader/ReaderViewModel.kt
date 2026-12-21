@@ -522,6 +522,12 @@ class ReaderViewModel(
         }
     }
 
+    fun setShowReaderOcrButton(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setShowReaderOcrButton(enabled)
+        }
+    }
+
     fun adjustFontSize(deltaSp: Float) {
         viewModelScope.launch {
             preferencesRepository.setFontSize(preferences.value.fontSizeSp + deltaSp)

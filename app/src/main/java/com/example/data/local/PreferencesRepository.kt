@@ -64,6 +64,7 @@ class PreferencesRepository(private val context: Context) {
         val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
         val STARTER_SEEDED = booleanPreferencesKey("starter_seeded")
         val STARTER_VERSION = intPreferencesKey("starter_version")
+        val SHOW_READER_OCR_BUTTON = booleanPreferencesKey("show_reader_ocr_button")
     }
 
     val preferences: Flow<ReaderPreferences> = context.readerDataStore.data
@@ -109,7 +110,8 @@ class PreferencesRepository(private val context: Context) {
             ).clamped(),
             autoScanFoliumFolder = prefs[Keys.AUTO_SCAN_FOLIUM_FOLDER] ?: true,
             foliumFolderUri = prefs[Keys.FOLIUM_FOLDER_URI],
-            hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false
+            hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
+            showReaderOcrButton = prefs[Keys.SHOW_READER_OCR_BUTTON] ?: true
         )
     }
 
@@ -152,6 +154,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setPdfDarkFilter(enabled: Boolean) {
         context.readerDataStore.edit { it[Keys.PDF_DARK_FILTER] = enabled }
+    }
+
+    suspend fun setShowReaderOcrButton(enabled: Boolean) {
+        context.readerDataStore.edit { it[Keys.SHOW_READER_OCR_BUTTON] = enabled }
     }
 
     suspend fun setAppLanguage(language: AppLanguage) {

@@ -1307,6 +1307,7 @@ fun ReaderSettingsSheet(
     onAdjustFontSize: (Float) -> Unit,
     onSetLineHeight: (Float) -> Unit,
     onOpenTranslatorPicker: () -> Unit,
+    onToggleShowReaderOcrButton: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val s = LocalFolioStrings.current
@@ -1463,6 +1464,32 @@ fun ReaderSettingsSheet(
                     Switch(
                         checked = preferences.pdfDarkFilter,
                         onCheckedChange = onTogglePdfDarkFilter,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary
+                        )
+                    )
+                }
+            }
+
+            if (isPdf || isCbz) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(s.ocrReaderButtonTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = s.ocrReaderButtonSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.showReaderOcrButton,
+                        onCheckedChange = onToggleShowReaderOcrButton,
+                        modifier = Modifier.testTag("reader_ocr_toggle_switch"),
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                             checkedTrackColor = MaterialTheme.colorScheme.primary

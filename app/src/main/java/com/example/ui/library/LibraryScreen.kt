@@ -1,13 +1,9 @@
 package com.example.ui.library
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -112,15 +108,10 @@ import com.example.data.model.BookWithAnnotationCount
 import com.example.data.model.DocumentFormat
 import com.example.data.model.LibrarySection
 import com.example.data.model.LibraryViewMode
-import com.example.reader.ImageTextScanner
-import com.example.reader.TranslatorLaunchResult
 import com.example.reader.TranslatorLauncher
-import com.example.reader.TranslatorTarget
-import com.example.ui.components.ImageOcrSheet
 import com.example.ui.components.LibrarySettingsSheet
 import com.example.ui.components.MatteFormatBadge
 import com.example.ui.components.MatteOutlineChip
-import com.example.ui.components.TranslatorNotInstalledDialog
 import com.example.ui.components.TranslatorSettingsSheet
 import com.example.ui.i18n.LocalFolioStrings
 import com.example.ui.theme.FoliumMotion
@@ -143,11 +134,6 @@ fun LibraryScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showTranslatorSheet by remember { mutableStateOf(false) }
     var bookToDelete by remember { mutableStateOf<BookEntity?>(null) }
-    var showOcrSheet by remember { mutableStateOf(false) }
-    var isOcrScanning by remember { mutableStateOf(false) }
-    var ocrExtractedText by remember { mutableStateOf("") }
-    var ocrErrorMessage by remember { mutableStateOf<String?>(null) }
-    var missingTranslatorPrompt by remember { mutableStateOf<Pair<TranslatorTarget, String>?>(null) }
     var selectedSeriesKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     val shouldGroupManga = uiState.selectedFilter == LibraryFilter.ALL ||
@@ -167,20 +153,7 @@ fun LibraryScreen(
         }
     }
 
-    val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-
-    val handleTranslate: (TranslatorTarget, String) -> Unit = { target, text ->
-        when (val res = TranslatorLauncher.launchTranslator(context, text, target)) {
-            is TranslatorLaunchResult.Launched -> Unit
-            is TranslatorLaunchResult.AppNotInstalled -> {
-                missingTranslatorPrompt = res.target to text
-            }
-            is TranslatorLaunchResult.Error -> {
-                viewModel.showStatus(res.message)
-            }
-        }
-    }
 
     LaunchedEffect(uiState.statusMessage) {
         val msg = uiState.statusMessage
@@ -213,28 +186,6 @@ fun LibraryScreen(
                 readyMsg = s.foliumFolderCreatedMsg,
                 foundMsg = s.foliumFolderNewFoundMsg
             )
-        }
-    }
-
-    val ocrImagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            showOcrSheet = true
-            isOcrScanning = true
-            ocrErrorMessage = null
-            ocrExtractedText = ""
-            coroutineScope.launch {
-                ImageTextScanner.recognizeTextFromUri(context, uri)
-                    .onSuccess { text ->
-                        ocrExtractedText = text
-                        isOcrScanning = false
-                    }
-                    .onFailure { err ->
-                        ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
-                        isOcrScanning = false
-                    }
-            }
         }
     }
 
@@ -317,22 +268,6 @@ fun LibraryScreen(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = {
-                            ocrImagePicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        modifier = Modifier.testTag("scan_image_ocr_button")
-                    ) {
-                        Icon(
-                            imageVector = FoliumIcons.DocumentScanner,
-                            contentDescription = s.ocrActionLabel,
-                            modifier = Modifier.size(21.dp),
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-
                     IconButton(
                         onClick = {
                             showSearch = !showSearch
@@ -782,6 +717,7 @@ fun LibraryScreen(
                 showSettingsSheet = false
                 showTranslatorSheet = true
             },
+            onToggleShowReaderOcrButton = viewModel::setShowReaderOcrButton,
             onDismiss = { showSettingsSheet = false }
         )
     }
@@ -798,59 +734,6 @@ fun LibraryScreen(
                 showTranslatorSheet = false
             },
             onDismiss = { showTranslatorSheet = false }
-        )
-    }
-
-    if (showOcrSheet) {
-        ImageOcrSheet(
-            isScanning = isOcrScanning,
-            initialText = ocrExtractedText,
-            errorMessage = ocrErrorMessage,
-            translatorPreference = prefs.translatorPreference,
-            onCopy = { text ->
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Folium OCR", text))
-                viewModel.showStatus(s.copiedToClipboard)
-            },
-            onTranslate = { target, text ->
-                handleTranslate(target, text)
-            },
-            onScanAnotherImage = {
-                ocrImagePicker.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
-            },
-            onDismiss = { showOcrSheet = false }
-        )
-    }
-
-    missingTranslatorPrompt?.let { (target, text) ->
-        val availability = remember(missingTranslatorPrompt) { TranslatorLauncher.checkAvailability(context) }
-        val otherInstalled = when (target) {
-            TranslatorTarget.DEEPL -> if (availability.googleInstalled) TranslatorTarget.GOOGLE_TRANSLATE else null
-            TranslatorTarget.GOOGLE_TRANSLATE -> if (availability.deeplInstalled) TranslatorTarget.DEEPL else null
-        }
-        TranslatorNotInstalledDialog(
-            target = target,
-            selectedText = text,
-            otherInstalledTarget = otherInstalled,
-            onUseOtherApp = { alt ->
-                missingTranslatorPrompt = null
-                handleTranslate(alt, text)
-            },
-            onOpenSystemChooser = {
-                missingTranslatorPrompt = null
-                TranslatorLauncher.launchSystemTextChooser(context, text)
-            },
-            onOpenWeb = {
-                missingTranslatorPrompt = null
-                TranslatorLauncher.openWebTranslator(context, text, target)
-            },
-            onOpenPlayStore = {
-                missingTranslatorPrompt = null
-                TranslatorLauncher.openInPlayStore(context, target)
-            },
-            onDismiss = { missingTranslatorPrompt = null }
         )
     }
 

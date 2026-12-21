@@ -24,3 +24,20 @@
 }
 -dontwarn kotlinx.coroutines.**
 -dontwarn org.jetbrains.annotations.**
+
+# ML Kit / Firebase ComponentDiscovery (prevents R8 from stripping registrar constructors and internal lookup classes)
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+    *;
+}
+-keep class com.google.firebase.components.** { *; }
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_common.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_common.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_text_common.** { *; }
+-keep class com.google.android.gms.vision.** { *; }
+-keep class com.google.android.gms.dynamite.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
+-dontwarn com.google.firebase.**
+

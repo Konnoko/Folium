@@ -171,7 +171,8 @@ data class ReaderPreferences(
     val tapZoneConfig: TapZoneConfig = TapZoneConfig(),
     val autoScanFoliumFolder: Boolean = true,
     val foliumFolderUri: String? = null,
-    val hasCompletedOnboarding: Boolean = false
+    val hasCompletedOnboarding: Boolean = false,
+    val showReaderOcrButton: Boolean = true
 ) {
     val isDarkMode: Boolean
         get() = appTheme == AppTheme.DARK

@@ -237,6 +237,12 @@ class LibraryViewModel(
         }
     }
 
+    fun setShowReaderOcrButton(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setShowReaderOcrButton(enabled)
+        }
+    }
+
     fun linkFoliumFolder(
         treeUri: Uri,
         readyMsg: (String) -> String,

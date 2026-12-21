@@ -311,6 +311,7 @@ fun LibrarySettingsSheet(
     onLinkFoliumFolder: () -> Unit,
     onScanFoliumFolderNow: () -> Unit,
     onOpenTranslatorSettings: () -> Unit,
+    onToggleShowReaderOcrButton: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val s = LocalFolioStrings.current
@@ -561,6 +562,39 @@ fun LibrarySettingsSheet(
                         imageVector = FoliumIcons.Translate,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Reader OCR button toggle
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(s.ocrReaderButtonTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = s.ocrReaderButtonSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.showReaderOcrButton,
+                        onCheckedChange = onToggleShowReaderOcrButton,
+                        modifier = Modifier.testTag("library_ocr_toggle_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary
+                        )
                     )
                 }
             }

@@ -28,6 +28,7 @@ class FoliumLibraryFeaturesTest {
         assertFalse(prefs.hasCompletedOnboarding)
         assertFalse(prefs.hasSeenSelectionAdjustGuide)
         assertTrue(prefs.autoScanFoliumFolder)
+        assertTrue(prefs.showReaderOcrButton)
     }
 
     @Test

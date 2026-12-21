@@ -17,7 +17,9 @@ data class CbzMetadata(
 
 object CbzEngine {
 
-    private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "bmp")
+    private val imageExtensions = setOf(
+        "jpg", "jpeg", "jfif", "png", "webp", "bmp", "gif", "heic", "heif", "avif"
+    )
 
     suspend fun extractMetadata(file: File): CbzMetadata = withContext(Dispatchers.IO) {
         val count = runCatching {

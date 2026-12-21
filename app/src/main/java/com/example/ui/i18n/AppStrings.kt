@@ -197,6 +197,8 @@ data class FolioStrings(
     val ocrNoTextBody: String,
     val ocrErrorTitle: String,
     val ocrPickImageButton: String,
+    val ocrReaderButtonTitle: String,
+    val ocrReaderButtonSubtitle: String,
     // Manga series grouping
     val seriesChapterCount: (Int) -> String,
     val seriesProgress: (Int, Int) -> String,
@@ -414,6 +416,8 @@ private val SpanishStrings = FolioStrings(
     ocrNoTextBody = "Prueba con una imagen más nítida o con mejor contraste.",
     ocrErrorTitle = "No se pudo escanear la imagen",
     ocrPickImageButton = "Elegir otra imagen",
+    ocrReaderButtonTitle = "Botón OCR al leer",
+    ocrReaderButtonSubtitle = "Mostrar el botón para escanear texto en PDF y manga",
     seriesChapterCount = { n -> if (n == 1) "1 capítulo" else "$n capítulos" },
     seriesProgress = { done, total -> "$done/$total leídos" },
     seriesContinueButton = "Continuar"
@@ -606,6 +610,8 @@ private val EnglishStrings = FolioStrings(
     ocrNoTextBody = "Try a sharper image or one with higher contrast.",
     ocrErrorTitle = "Could not scan image",
     ocrPickImageButton = "Choose another image",
+    ocrReaderButtonTitle = "OCR button while reading",
+    ocrReaderButtonSubtitle = "Show the scan text button on PDF and manga pages",
     seriesChapterCount = { n -> if (n == 1) "1 chapter" else "$n chapters" },
     seriesProgress = { done, total -> "$done/$total read" },
     seriesContinueButton = "Continue"

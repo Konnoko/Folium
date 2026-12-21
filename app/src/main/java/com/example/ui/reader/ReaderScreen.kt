@@ -160,7 +160,7 @@ fun ReaderScreen(
         ocrErrorMessage = null
         ocrExtractedText = ""
         coroutineScope.launch {
-            ImageTextScanner.recognizeTextFromBitmap(bitmap)
+            ImageTextScanner.recognizeTextFromBitmap(context, bitmap)
                 .onSuccess { text ->
                     ocrExtractedText = text
                     isOcrScanning = false
@@ -464,6 +464,7 @@ fun ReaderScreen(
                                 uiState = uiState,
                                 readingTheme = prefs.readingTheme,
                                 applyDarkFilter = prefs.readingTheme.isDark && prefs.pdfDarkFilter,
+                                showOcrButton = prefs.showReaderOcrButton,
                                 onSwitchToTextSelection = { viewModel.setPdfViewMode(PdfViewMode.TEXT) },
                                 onScanPageText = { uiState.pdfBitmap?.let(runBitmapOcr) }
                             )
@@ -491,6 +492,7 @@ fun ReaderScreen(
                     activeViewKey.startsWith("cbz_") -> {
                         CbzPageViewer(
                             uiState = uiState,
+                            showOcrButton = prefs.showReaderOcrButton,
                             onScanPageText = { uiState.cbzBitmap?.let(runBitmapOcr) }
                         )
                     }
@@ -682,6 +684,7 @@ fun ReaderScreen(
                 showSettingsSheet = false
                 showTranslatorSheet = true
             },
+            onToggleShowReaderOcrButton = viewModel::setShowReaderOcrButton,
             onDismiss = { showSettingsSheet = false }
         )
     }
@@ -780,6 +783,7 @@ fun ReaderScreen(
 @Composable
 private fun CbzPageViewer(
     uiState: ReaderUiState,
+    showOcrButton: Boolean,
     onScanPageText: () -> Unit
 ) {
     val s = LocalFolioStrings.current
@@ -835,7 +839,7 @@ private fun CbzPageViewer(
         }
 
         AnimatedVisibility(
-            visible = bitmap != null,
+            visible = showOcrButton && bitmap != null,
             enter = fadeIn() + slideInVertically { it / 2 },
             exit = fadeOut() + slideOutVertically { it / 2 },
             modifier = Modifier
@@ -878,6 +882,7 @@ private fun PdfPageViewer(
     uiState: ReaderUiState,
     readingTheme: ReadingTheme,
     applyDarkFilter: Boolean,
+    showOcrButton: Boolean,
     onSwitchToTextSelection: () -> Unit,
     onScanPageText: () -> Unit
 ) {
@@ -948,7 +953,7 @@ private fun PdfPageViewer(
             verticalAlignment = Alignment.CenterVertically
         ) {
             AnimatedVisibility(
-                visible = bitmap != null,
+                visible = showOcrButton && bitmap != null,
                 enter = fadeIn() + slideInVertically { it / 2 },
                 exit = fadeOut() + slideOutVertically { it / 2 }
             ) {
