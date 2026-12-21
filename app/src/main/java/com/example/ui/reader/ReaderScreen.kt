@@ -582,7 +582,7 @@ fun ReaderScreen(
                             )
                         }
                     }
-                    activeViewKey.startsWith("cbz_") -> {
+                    activeViewKey == "cbz" -> {
                         CbzPageViewer(
                             uiState = uiState,
                             showOcrButton = prefs.showReaderOcrButton && !showOcrCropOverlay,
