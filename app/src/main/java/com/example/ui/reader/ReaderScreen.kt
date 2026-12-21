@@ -104,6 +104,7 @@ import com.example.reader.TranslatorLauncher
 import com.example.reader.TranslatorTarget
 import com.example.ui.components.ImageOcrCropSheet
 import com.example.ui.components.ImageOcrSheet
+import com.example.ui.components.OcrCropOverlay
 import com.example.ui.components.TranslatorNotInstalledDialog
 import com.example.ui.components.TranslatorSettingsSheet
 import com.example.ui.i18n.LocalFolioStrings
@@ -155,18 +156,18 @@ fun ReaderScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var showOcrCropSheet by remember { mutableStateOf(false) }
+    var showOcrCropOverlay by remember { mutableStateOf(false) }
     var activeCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
     val runBitmapOcr: (Bitmap) -> Unit = { bitmap ->
         activeCropBitmap = bitmap
-        showOcrCropSheet = true
+        showOcrCropOverlay = true
     }
 
     val executeCropOcr: (androidx.compose.ui.geometry.Rect) -> Unit = { normRect ->
         val bmp = activeCropBitmap
         if (bmp != null) {
-            showOcrCropSheet = false
+            showOcrCropOverlay = false
             showOcrSheet = true
             isOcrScanning = true
             ocrErrorMessage = null
@@ -604,6 +605,79 @@ fun ReaderScreen(
                     onConfirm = viewModel::saveTapZoneAndDismissGuide
                 )
             }
+
+            // On-screen live OCR crop viewfinder overlay
+            AnimatedVisibility(
+                visible = showOcrCropOverlay,
+                enter = FoliumMotion.panelEnter,
+                exit = FoliumMotion.panelExit,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    var currentNormRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect(0.12f, 0.28f, 0.88f, 0.62f)) }
+
+                    OcrCropOverlay(
+                        onConfirmCrop = { rect ->
+                            currentNormRect = rect
+                            executeCropOcr(rect)
+                        },
+                        onCancel = { showOcrCropOverlay = false },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 24.dp)
+                            .clip(MaterialTheme.shapes.extraLarge),
+                        shape = MaterialTheme.shapes.extraLarge,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 6.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            androidx.compose.material3.TextButton(
+                                onClick = { showOcrCropOverlay = false }
+                            ) {
+                                Text(s.close, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                            androidx.compose.material3.Button(
+                                onClick = { executeCropOcr(currentNormRect) },
+                                enabled = !isOcrScanning,
+                                shape = MaterialTheme.shapes.small,
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            ) {
+                                if (isOcrScanning) {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = FoliumIcons.DocumentScanner,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = s.ocrCropConfirmButton,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -747,17 +821,7 @@ fun ReaderScreen(
         )
     }
 
-    // OCR Crop Viewfinder Sheet
-    if (showOcrCropSheet) {
-        val cropBmp = activeCropBitmap
-        if (cropBmp != null) {
-            ImageOcrCropSheet(
-                isScanning = isOcrScanning,
-                onCropAndScan = executeCropOcr,
-                onDismiss = { showOcrCropSheet = false }
-            )
-        }
-    }
+    // OCR Crop Viewfinder Sheet removed in favor of on-screen overlay
 
     // OCR Sheet (from current PDF/CBZ page bitmap or Photo Picker image)
     if (showOcrSheet) {
