@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!-- Exclude stale database files and internal crash logs from auto-restore across fresh installs -->
+    <!-- Exclude database, preferences DataStore, cached files, and crash logs to prevent mismatched state on reinstall -->
     <exclude domain="database" path="folio_reader.db" />
     <exclude domain="database" path="folio_reader.db-wal" />
     <exclude domain="database" path="folio_reader.db-shm" />
+    <exclude domain="file" path="datastore" />
+    <exclude domain="file" path="books" />
+    <exclude domain="file" path="covers" />
     <exclude domain="file" path="last_crash.txt" />
 </full-backup-content>

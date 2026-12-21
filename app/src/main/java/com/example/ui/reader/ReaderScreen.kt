@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -72,12 +73,14 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
@@ -85,6 +88,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -98,11 +102,11 @@ import com.example.data.model.DocumentFormat
 import com.example.data.model.ReadingTheme
 import com.example.reader.EpubBlockType
 import com.example.reader.ImageTextScanner
+import com.example.reader.OcrCropGeometry
 import com.example.reader.SelectionGranularity
 import com.example.reader.TranslatorLaunchResult
 import com.example.reader.TranslatorLauncher
 import com.example.reader.TranslatorTarget
-import com.example.ui.components.ImageOcrCropSheet
 import com.example.ui.components.ImageOcrSheet
 import com.example.ui.components.OcrCropOverlay
 import com.example.ui.components.TranslatorNotInstalledDialog
@@ -156,32 +160,106 @@ fun ReaderScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val density = LocalDensity.current
+    val book = uiState.book
+    val isPdf = book?.documentFormat == DocumentFormat.PDF
+    val isCbz = book?.documentFormat == DocumentFormat.CBZ
+
+    var pageScale by remember(uiState.currentUnit, isCbz, uiState.pdfViewMode) { mutableFloatStateOf(1f) }
+    var pageOffset by remember(uiState.currentUnit, isCbz, uiState.pdfViewMode) { mutableStateOf(Offset.Zero) }
+    val maxPageScale = if (isCbz) 3.8f else 3.5f
+
+    val applyPageTransform: (Offset, Float) -> Unit = { pan, zoom ->
+        val newScale = (pageScale * zoom).coerceIn(1f, maxPageScale)
+        pageScale = newScale
+        pageOffset = if (newScale <= 1.01f) {
+            Offset.Zero
+        } else {
+            val next = pageOffset + pan
+            val maxPanX = 1200f * (newScale - 1f)
+            val maxPanY = 1800f * (newScale - 1f)
+            Offset(
+                x = next.x.coerceIn(-maxPanX, maxPanX),
+                y = next.y.coerceIn(-maxPanY, maxPanY)
+            )
+        }
+    }
+
+    val togglePageDoubleTapZoom: () -> Unit = {
+        if (pageScale > 1.2f) {
+            pageScale = 1f
+            pageOffset = Offset.Zero
+        } else {
+            pageScale = 2f
+        }
+    }
+
     var showOcrCropOverlay by remember { mutableStateOf(false) }
     var activeCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var cropRectPx by remember { mutableStateOf<Rect?>(null) }
+    var cropViewportW by remember { mutableFloatStateOf(0f) }
+    var cropViewportH by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(uiState.currentUnit, uiState.pdfViewMode) {
+        if (showOcrCropOverlay) {
+            showOcrCropOverlay = false
+            activeCropBitmap = null
+        }
+    }
+
+    BackHandler(enabled = showOcrCropOverlay) {
+        showOcrCropOverlay = false
+    }
 
     val runBitmapOcr: (Bitmap) -> Unit = { bitmap ->
         activeCropBitmap = bitmap
+        cropRectPx = null
         showOcrCropOverlay = true
     }
 
-    val executeCropOcr: (androidx.compose.ui.geometry.Rect) -> Unit = { normRect ->
+    val executeCropOcr: () -> Unit = {
         val bmp = activeCropBitmap
-        if (bmp != null) {
-            showOcrCropOverlay = false
-            showOcrSheet = true
-            isOcrScanning = true
-            ocrErrorMessage = null
-            ocrExtractedText = ""
-            coroutineScope.launch {
-                ImageTextScanner.recognizeTextFromBitmap(context, bmp, normRect)
-                    .onSuccess { text ->
-                        ocrExtractedText = text
-                        isOcrScanning = false
-                    }
-                    .onFailure { err ->
-                        ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
-                        isOcrScanning = false
-                    }
+        val rectPx = cropRectPx
+        if (bmp != null && !bmp.isRecycled && rectPx != null && cropViewportW > 0f && cropViewportH > 0f) {
+            val padH = with(density) { (if (isCbz) 4.dp else 12.dp).toPx() }
+            val padV = with(density) { (if (isCbz) 6.dp else 12.dp).toPx() }
+            val mapped = OcrCropGeometry.screenRectToBitmapNormalized(
+                cropLeft = rectPx.left,
+                cropTop = rectPx.top,
+                cropRight = rectPx.right,
+                cropBottom = rectPx.bottom,
+                viewportW = cropViewportW,
+                viewportH = cropViewportH,
+                padLeft = padH,
+                padTop = padV,
+                padRight = padH,
+                padBottom = padV,
+                bitmapW = bmp.width.toFloat(),
+                bitmapH = bmp.height.toFloat(),
+                scale = pageScale,
+                offsetX = pageOffset.x,
+                offsetY = pageOffset.y
+            )
+            if (mapped == null) {
+                viewModel.showStatus(s.ocrNoTextTitle)
+            } else {
+                val normRect = Rect(mapped.left, mapped.top, mapped.right, mapped.bottom)
+                showOcrCropOverlay = false
+                showOcrSheet = true
+                isOcrScanning = true
+                ocrErrorMessage = null
+                ocrExtractedText = ""
+                coroutineScope.launch {
+                    ImageTextScanner.recognizeTextFromBitmap(context, bmp, normRect)
+                        .onSuccess { text ->
+                            ocrExtractedText = text
+                            isOcrScanning = false
+                        }
+                        .onFailure { err ->
+                            ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
+                            isOcrScanning = false
+                        }
+                }
             }
         }
     }
@@ -228,9 +306,6 @@ fun ReaderScreen(
         }
     }
 
-    val book = uiState.book
-    val isPdf = book?.documentFormat == DocumentFormat.PDF
-    val isCbz = book?.documentFormat == DocumentFormat.CBZ
     val annotationsInUnit = remember(uiState.annotations, uiState.currentUnit) {
         uiState.annotations.filter { it.unitIndex == uiState.currentUnit }
     }
@@ -442,7 +517,7 @@ fun ReaderScreen(
                 uiState.isLoading -> "loading"
                 uiState.errorMessage != null -> "error"
                 isPdf -> "pdf_${uiState.pdfViewMode.name}_${uiState.currentUnit}"
-                isCbz -> "cbz_${uiState.currentUnit}"
+                isCbz -> "cbz"
                 else -> "epub_${uiState.currentUnit}"
             }
 
@@ -478,7 +553,11 @@ fun ReaderScreen(
                                 uiState = uiState,
                                 readingTheme = prefs.readingTheme,
                                 applyDarkFilter = prefs.readingTheme.isDark && prefs.pdfDarkFilter,
-                                showOcrButton = prefs.showReaderOcrButton,
+                                showOcrButton = prefs.showReaderOcrButton && !showOcrCropOverlay,
+                                scale = pageScale,
+                                offset = pageOffset,
+                                onTransform = applyPageTransform,
+                                onDoubleTapZoom = togglePageDoubleTapZoom,
                                 onSwitchToTextSelection = { viewModel.setPdfViewMode(PdfViewMode.TEXT) },
                                 onScanPageText = { uiState.pdfBitmap?.let(runBitmapOcr) }
                             )
@@ -506,7 +585,11 @@ fun ReaderScreen(
                     activeViewKey.startsWith("cbz_") -> {
                         CbzPageViewer(
                             uiState = uiState,
-                            showOcrButton = prefs.showReaderOcrButton,
+                            showOcrButton = prefs.showReaderOcrButton && !showOcrCropOverlay,
+                            scale = pageScale,
+                            offset = pageOffset,
+                            onTransform = applyPageTransform,
+                            onDoubleTapZoom = togglePageDoubleTapZoom,
                             onScanPageText = { uiState.cbzBitmap?.let(runBitmapOcr) }
                         )
                     }
@@ -577,7 +660,8 @@ fun ReaderScreen(
                     prefs.hasSeenTapZonesGuide &&
                     !uiState.isLoading &&
                     uiState.errorMessage == null &&
-                    uiState.activeSelection == null,
+                    uiState.activeSelection == null &&
+                    !showOcrCropOverlay,
                 enter = FoliumMotion.panelEnter,
                 exit = FoliumMotion.panelExit,
                 modifier = Modifier.fillMaxSize()
@@ -595,7 +679,8 @@ fun ReaderScreen(
                 visible = prefs.tapTurnPagesEnabled &&
                     !prefs.hasSeenTapZonesGuide &&
                     !uiState.isLoading &&
-                    uiState.errorMessage == null,
+                    uiState.errorMessage == null &&
+                    !showOcrCropOverlay,
                 enter = FoliumMotion.panelEnter,
                 exit = FoliumMotion.panelExit,
                 modifier = Modifier.fillMaxSize()
@@ -614,14 +699,14 @@ fun ReaderScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    var currentNormRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect(0.12f, 0.28f, 0.88f, 0.62f)) }
-
                     OcrCropOverlay(
-                        onConfirmCrop = { rect ->
-                            currentNormRect = rect
-                            executeCropOcr(rect)
+                        cropRect = cropRectPx,
+                        onCropRectChange = { rect, vw, vh ->
+                            cropRectPx = rect
+                            cropViewportW = vw
+                            cropViewportH = vh
                         },
-                        onCancel = { showOcrCropOverlay = false },
+                        onTransformImage = applyPageTransform,
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -631,28 +716,30 @@ fun ReaderScreen(
                             .padding(bottom = 24.dp)
                             .clip(MaterialTheme.shapes.extraLarge),
                         shape = MaterialTheme.shapes.extraLarge,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         shadowElevation = 6.dp
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             androidx.compose.material3.TextButton(
-                                onClick = { showOcrCropOverlay = false }
+                                onClick = { showOcrCropOverlay = false },
+                                modifier = Modifier.testTag("ocr_crop_close_button")
                             ) {
                                 Text(s.close, color = MaterialTheme.colorScheme.onSurface)
                             }
                             androidx.compose.material3.Button(
-                                onClick = { executeCropOcr(currentNormRect) },
-                                enabled = !isOcrScanning,
+                                onClick = executeCropOcr,
+                                enabled = !isOcrScanning && cropRectPx != null,
                                 shape = MaterialTheme.shapes.small,
                                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
-                                )
+                                ),
+                                modifier = Modifier.testTag("ocr_crop_scan_button")
                             ) {
                                 if (isOcrScanning) {
                                     androidx.compose.material3.CircularProgressIndicator(
@@ -873,11 +960,15 @@ fun ReaderScreen(
 private fun CbzPageViewer(
     uiState: ReaderUiState,
     showOcrButton: Boolean,
+    scale: Float,
+    offset: Offset,
+    onTransform: (Offset, Float) -> Unit,
+    onDoubleTapZoom: () -> Unit,
     onScanPageText: () -> Unit
 ) {
     val s = LocalFolioStrings.current
-    var scale by remember(uiState.currentUnit) { mutableFloatStateOf(1f) }
-    var offset by remember(uiState.currentUnit) { mutableStateOf(Offset.Zero) }
+    val latestOnTransform by rememberUpdatedState(onTransform)
+    val latestOnDoubleTapZoom by rememberUpdatedState(onDoubleTapZoom)
 
     Box(
         modifier = Modifier
@@ -886,21 +977,12 @@ private fun CbzPageViewer(
             .background(MaterialTheme.colorScheme.background)
             .pointerInput(uiState.currentUnit) {
                 detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(1f, 3.8f)
-                    scale = newScale
-                    offset = if (newScale <= 1.01f) Offset.Zero else offset + pan
+                    latestOnTransform(pan, zoom)
                 }
             }
             .pointerInput(uiState.currentUnit) {
                 detectTapGestures(
-                    onDoubleTap = {
-                        if (scale > 1.2f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            scale = 2f
-                        }
-                    }
+                    onDoubleTap = { latestOnDoubleTapZoom() }
                 )
             }
     ) {
@@ -972,11 +1054,15 @@ private fun PdfPageViewer(
     readingTheme: ReadingTheme,
     applyDarkFilter: Boolean,
     showOcrButton: Boolean,
+    scale: Float,
+    offset: Offset,
+    onTransform: (Offset, Float) -> Unit,
+    onDoubleTapZoom: () -> Unit,
     onSwitchToTextSelection: () -> Unit,
     onScanPageText: () -> Unit
 ) {
-    var scale by remember(uiState.currentUnit) { mutableFloatStateOf(1f) }
-    var offset by remember(uiState.currentUnit) { mutableStateOf(Offset.Zero) }
+    val latestOnTransform by rememberUpdatedState(onTransform)
+    val latestOnDoubleTapZoom by rememberUpdatedState(onDoubleTapZoom)
 
     Box(
         modifier = Modifier
@@ -985,21 +1071,12 @@ private fun PdfPageViewer(
             .background(MaterialTheme.colorScheme.background)
             .pointerInput(uiState.currentUnit) {
                 detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(1f, 3.5f)
-                    scale = newScale
-                    offset = if (newScale <= 1.01f) Offset.Zero else offset + pan
+                    latestOnTransform(pan, zoom)
                 }
             }
             .pointerInput(uiState.currentUnit) {
                 detectTapGestures(
-                    onDoubleTap = {
-                        if (scale > 1.2f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            scale = 2f
-                        }
-                    }
+                    onDoubleTap = { latestOnDoubleTapZoom() }
                 )
             }
     ) {

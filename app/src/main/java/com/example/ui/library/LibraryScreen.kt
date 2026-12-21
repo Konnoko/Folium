@@ -177,9 +177,18 @@ fun LibraryScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
         if (treeUri != null) {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(treeUri, flags)
+            val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            val persisted = runCatching {
+                context.contentResolver.takePersistableUriPermission(treeUri, rwFlags)
+                true
+            }.getOrDefault(false)
+            if (!persisted) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
             }
             viewModel.linkFoliumFolder(
                 treeUri = treeUri,
@@ -768,6 +777,39 @@ fun LibraryScreen(
     }
 }
 
+private object CoverBitmapCache {
+    private val maxKb: Int = minOf(
+        (Runtime.getRuntime().maxMemory() / 1024L).toInt() / 16,
+        12 * 1024
+    ).coerceAtLeast(2 * 1024)
+
+    private val cache = object : android.util.LruCache<String, Bitmap>(maxKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    }
+
+    fun get(path: String): Bitmap? = cache.get(path)?.takeIf { !it.isRecycled }
+
+    fun decodeAndCache(path: String, maxDimPx: Int = 360): Bitmap? {
+        get(path)?.let { return it }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val w = bounds.outWidth
+        val h = bounds.outHeight
+        if (w <= 0 || h <= 0) return null
+        var sample = 1
+        while ((w / sample) > maxDimPx || (h / sample) > maxDimPx) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val bmp = BitmapFactory.decodeFile(path, opts) ?: return null
+        cache.put(path, bmp)
+        return bmp
+    }
+}
+
 @Composable
 internal fun BookCoverThumbnail(
     coverPath: String?,
@@ -775,10 +817,13 @@ internal fun BookCoverThumbnail(
     formatLabel: String,
     modifier: Modifier = Modifier
 ) {
-    val coverBitmap by produceState<Bitmap?>(initialValue = null, key1 = coverPath) {
-        value = if (!coverPath.isNullOrBlank()) {
+    val cached = remember(coverPath) { coverPath?.takeIf { it.isNotBlank() }?.let(CoverBitmapCache::get) }
+    val coverBitmap by produceState<Bitmap?>(initialValue = cached, key1 = coverPath) {
+        value = if (cached != null) {
+            cached
+        } else if (!coverPath.isNullOrBlank()) {
             withContext(Dispatchers.IO) {
-                runCatching { BitmapFactory.decodeFile(coverPath) }.getOrNull()
+                runCatching { CoverBitmapCache.decodeAndCache(coverPath) }.getOrNull()
             }
         } else {
             null

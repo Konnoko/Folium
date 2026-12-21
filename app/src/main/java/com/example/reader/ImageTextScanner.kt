@@ -62,12 +62,14 @@ object ImageTextScanner {
     private fun cropBitmapNormalized(source: Bitmap, norm: Rect): Bitmap {
         val srcW = source.width
         val srcH = source.height
-        val left = (norm.left * srcW).toInt().coerceIn(0, srcW - 20)
-        val top = (norm.top * srcH).toInt().coerceIn(0, srcH - 20)
-        val right = (norm.right * srcW).toInt().coerceIn(left + 20, srcW)
-        val bottom = (norm.bottom * srcH).toInt().coerceIn(top + 20, srcH)
-        val width = (right - left).coerceAtLeast(20)
-        val height = (bottom - top).coerceAtLeast(20)
+        val minW = minOf(8, srcW).coerceAtLeast(1)
+        val minH = minOf(8, srcH).coerceAtLeast(1)
+        val left = kotlin.math.round(norm.left * srcW).toInt().coerceIn(0, (srcW - minW).coerceAtLeast(0))
+        val top = kotlin.math.round(norm.top * srcH).toInt().coerceIn(0, (srcH - minH).coerceAtLeast(0))
+        val right = kotlin.math.round(norm.right * srcW).toInt().coerceIn((left + minW).coerceAtMost(srcW), srcW)
+        val bottom = kotlin.math.round(norm.bottom * srcH).toInt().coerceIn((top + minH).coerceAtMost(srcH), srcH)
+        val width = (right - left).coerceAtLeast(1)
+        val height = (bottom - top).coerceAtLeast(1)
 
         return Bitmap.createBitmap(source, left, top, width, height)
     }

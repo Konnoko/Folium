@@ -117,9 +117,27 @@ class FolioRepository(
     }
 
     suspend fun runDeferredStartupMaintenance() = withContext(Dispatchers.IO) {
+        runCatching { sanitizePersistedFolderUri() }
         runCatching { backfillMissingCovers() }
         runCatching { folderManager.ensureFoliumWorkspaceCreated() }
         runCatching { syncBackupToFoliumFolder() }
+    }
+
+    private suspend fun sanitizePersistedFolderUri(): String? {
+        val saved = preferencesRepository.preferences.first().foliumFolderUri
+        if (saved.isNullOrBlank()) return null
+        val parsed = runCatching { Uri.parse(saved) }.getOrNull()
+        val hasPermission = parsed != null && runCatching {
+            context.contentResolver.persistedUriPermissions.any {
+                it.uri == parsed && it.isReadPermission
+            }
+        }.getOrDefault(false)
+        return if (hasPermission) {
+            saved
+        } else {
+            preferencesRepository.setFoliumFolderUri(null)
+            null
+        }
     }
 
     suspend fun syncStarterGuideLanguage(language: AppLanguage) = withContext(Dispatchers.IO) {
@@ -245,11 +263,16 @@ class FolioRepository(
         val idPrefix = UUID.randomUUID().toString()
         val destFile = File(booksDir, "$idPrefix.${format.extension}")
         FileOutputStream(destFile).use { output ->
-            input.copyTo(output)
+            input.copyTo(output, bufferSize = 64 * 1024)
         }
 
         val coverFile = File(coversDir, "$idPrefix.jpg")
-        val hasCover = extractCover(format, destFile, coverFile)
+        val cbzImportInfo = if (format == DocumentFormat.CBZ) {
+            CbzEngine.extractMetadataAndCover(destFile, coverFile)
+        } else {
+            null
+        }
+        val hasCover = cbzImportInfo?.hasCover ?: extractCover(format, destFile, coverFile)
         val resolvedCover = if (hasCover) coverFile.absolutePath else null
 
         val rawBaseTitle = displayName.substringBeforeLast('.').ifBlank { "Sin título" }
@@ -293,7 +316,7 @@ class FolioRepository(
                 )
             }
             DocumentFormat.CBZ -> {
-                val meta = CbzEngine.extractMetadata(destFile)
+                val meta = cbzImportInfo?.metadata ?: CbzEngine.extractMetadata(destFile)
                 BookEntity(
                     title = baseTitle,
                     author = meta.author,
@@ -329,6 +352,9 @@ class FolioRepository(
     }
 
     suspend fun deleteBook(book: BookEntity) = withContext(Dispatchers.IO) {
+        if (book.documentFormat == DocumentFormat.CBZ) {
+            CbzEngine.releaseActiveZip()
+        }
         runCatching { File(book.localPath).delete() }
         book.coverPath?.let { runCatching { File(it).delete() } }
         dao.deleteBookById(book.id)
@@ -380,8 +406,7 @@ class FolioRepository(
 
     suspend fun scanFoliumFolderForNewContent(forceScanAll: Boolean = false): FoliumScanResult =
         withContext(Dispatchers.IO) {
-            val prefs = preferencesRepository.preferences.first()
-            val treeUri = prefs.foliumFolderUri
+            val treeUri = sanitizePersistedFolderUri()
             val knownKeys = if (forceScanAll) emptySet() else preferencesRepository.getKnownFoliumFiles()
             val existingBooks = dao.getAllBooks()
             val existingTitleFormatKeys = existingBooks
@@ -438,7 +463,9 @@ class FolioRepository(
                 preferencesRepository.addKnownFoliumFiles(newKeysToRecord)
             }
 
-            syncBackupToFoliumFolder()
+            if (newImportedTitles.isNotEmpty() || forceScanAll) {
+                syncBackupToFoliumFolder()
+            }
 
             FoliumScanResult(
                 importedCount = newImportedTitles.size,

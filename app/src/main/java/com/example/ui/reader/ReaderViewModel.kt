@@ -220,8 +220,22 @@ class ReaderViewModel(
         }
     }
 
+    private var cbzPrefetchJob: Job? = null
+
     private fun loadCbzPage(file: File, pageIndex: Int) {
         pageRenderJob?.cancel()
+        val total = _state.value.totalUnits
+        val cached = CbzEngine.getCachedPage(file, pageIndex)
+        if (cached != null) {
+            _state.value = _state.value.copy(
+                cbzBitmap = cached,
+                isCbzPageLoading = false,
+                activeSelection = null
+            )
+            scheduleCbzPrefetch(file, pageIndex, total)
+            return
+        }
+
         pageRenderJob = viewModelScope.launch {
             _state.value = _state.value.copy(isCbzPageLoading = true, activeSelection = null)
             val bitmap = CbzEngine.renderPageBitmap(file, pageIndex)
@@ -229,6 +243,18 @@ class ReaderViewModel(
                 cbzBitmap = bitmap,
                 isCbzPageLoading = false
             )
+            scheduleCbzPrefetch(file, pageIndex, total)
+        }
+    }
+
+    private fun scheduleCbzPrefetch(file: File, currentPage: Int, totalPages: Int) {
+        cbzPrefetchJob?.cancel()
+        cbzPrefetchJob = viewModelScope.launch {
+            val targets = listOf(currentPage + 1, currentPage - 1, currentPage + 2)
+                .filter { it in 0 until totalPages }
+            for (target in targets) {
+                CbzEngine.preloadPage(file, target)
+            }
         }
     }
 
