@@ -102,6 +102,7 @@ import com.example.reader.SelectionGranularity
 import com.example.reader.TranslatorLaunchResult
 import com.example.reader.TranslatorLauncher
 import com.example.reader.TranslatorTarget
+import com.example.ui.components.ImageOcrCropSheet
 import com.example.ui.components.ImageOcrSheet
 import com.example.ui.components.TranslatorNotInstalledDialog
 import com.example.ui.components.TranslatorSettingsSheet
@@ -154,21 +155,33 @@ fun ReaderScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    var showOcrCropSheet by remember { mutableStateOf(false) }
+    var activeCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
     val runBitmapOcr: (Bitmap) -> Unit = { bitmap ->
-        showOcrSheet = true
-        isOcrScanning = true
-        ocrErrorMessage = null
-        ocrExtractedText = ""
-        coroutineScope.launch {
-            ImageTextScanner.recognizeTextFromBitmap(context, bitmap)
-                .onSuccess { text ->
-                    ocrExtractedText = text
-                    isOcrScanning = false
-                }
-                .onFailure { err ->
-                    ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
-                    isOcrScanning = false
-                }
+        activeCropBitmap = bitmap
+        showOcrCropSheet = true
+    }
+
+    val executeCropOcr: (androidx.compose.ui.geometry.Rect) -> Unit = { cropRect ->
+        val bmp = activeCropBitmap
+        if (bmp != null) {
+            showOcrCropSheet = false
+            showOcrSheet = true
+            isOcrScanning = true
+            ocrErrorMessage = null
+            ocrExtractedText = ""
+            coroutineScope.launch {
+                ImageTextScanner.recognizeTextFromBitmap(context, bmp, cropRect)
+                    .onSuccess { text ->
+                        ocrExtractedText = text
+                        isOcrScanning = false
+                    }
+                    .onFailure { err ->
+                        ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
+                        isOcrScanning = false
+                    }
+            }
         }
     }
 
@@ -732,6 +745,19 @@ fun ReaderScreen(
             },
             onDismiss = { missingTranslatorPrompt = null }
         )
+    }
+
+    // OCR Crop Viewfinder Sheet
+    if (showOcrCropSheet) {
+        val cropBmp = activeCropBitmap
+        if (cropBmp != null) {
+            ImageOcrCropSheet(
+                pageBitmap = cropBmp,
+                isScanning = isOcrScanning,
+                onCropAndScan = executeCropOcr,
+                onDismiss = { showOcrCropSheet = false }
+            )
+        }
     }
 
     // OCR Sheet (from current PDF/CBZ page bitmap or Photo Picker image)

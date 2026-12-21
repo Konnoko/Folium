@@ -2,7 +2,6 @@ package com.example.reader
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
@@ -36,13 +35,41 @@ object ImageTextScanner {
             }
         }
 
-    suspend fun recognizeTextFromBitmap(context: Context, bitmap: Bitmap): Result<String> =
+    suspend fun recognizeTextFromBitmap(
+        context: Context,
+        bitmap: Bitmap,
+        cropRect: androidx.compose.ui.geometry.Rect? = null
+    ): Result<String> =
         withContext(Dispatchers.Default) {
             runCatching {
                 ensureMlKitReady(context)
-                recognizeFromSafeBitmap(bitmap)
+                val workingBitmap = if (cropRect != null) {
+                    cropBitmap(bitmap, cropRect)
+                } else {
+                    bitmap
+                }
+                try {
+                    recognizeFromSafeBitmap(workingBitmap)
+                } finally {
+                    if (workingBitmap !== bitmap && !workingBitmap.isRecycled) {
+                        workingBitmap.recycle()
+                    }
+                }
             }
         }
+
+    private fun cropBitmap(source: Bitmap, crop: androidx.compose.ui.geometry.Rect): Bitmap {
+        val srcW = source.width
+        val srcH = source.height
+        val left = crop.left.toInt().coerceIn(0, srcW - 10)
+        val top = crop.top.toInt().coerceIn(0, srcH - 10)
+        val right = crop.right.toInt().coerceIn(left + 10, srcW)
+        val bottom = crop.bottom.toInt().coerceIn(top + 10, srcH)
+        val width = (right - left).coerceAtLeast(10)
+        val height = (bottom - top).coerceAtLeast(10)
+
+        return Bitmap.createBitmap(source, left, top, width, height)
+    }
 
     private fun ensureMlKitReady(context: Context) {
         runCatching {
@@ -91,10 +118,10 @@ object ImageTextScanner {
             }
         } else {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(
+                android.graphics.BitmapFactory.decodeStream(
                     stream,
                     null,
-                    BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+                    android.graphics.BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
                 )
             }
         }
