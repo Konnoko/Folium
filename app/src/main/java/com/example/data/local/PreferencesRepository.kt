@@ -18,11 +18,18 @@ import com.example.data.model.SingleTapZone
 import com.example.data.model.TapZoneConfig
 import com.example.data.model.TapZoneShape
 import com.example.data.model.TranslatorPreference
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.emptyPreferences
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-private val Context.readerDataStore: DataStore<Preferences> by preferencesDataStore(name = "folio_prefs")
+private val Context.readerDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "folio_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 class PreferencesRepository(private val context: Context) {
 
@@ -56,7 +63,11 @@ class PreferencesRepository(private val context: Context) {
         val STARTER_VERSION = intPreferencesKey("starter_version")
     }
 
-    val preferences: Flow<ReaderPreferences> = context.readerDataStore.data.map { prefs ->
+    val preferences: Flow<ReaderPreferences> = context.readerDataStore.data
+        .catch { err ->
+            if (err is IOException) emit(emptyPreferences()) else throw err
+        }
+        .map { prefs ->
         val resolvedTheme = prefs[Keys.APP_THEME]?.let { AppTheme.fromId(it) }
             ?: if (prefs[Keys.DARK_MODE] == true) AppTheme.DARK else AppTheme.LIGHT
 
@@ -95,9 +106,13 @@ class PreferencesRepository(private val context: Context) {
         )
     }
 
-    val starterVersion: Flow<Int> = context.readerDataStore.data.map { prefs ->
-        prefs[Keys.STARTER_VERSION] ?: if (prefs[Keys.STARTER_SEEDED] == true) 1 else 0
-    }
+    val starterVersion: Flow<Int> = context.readerDataStore.data
+        .catch { err ->
+            if (err is IOException) emit(emptyPreferences()) else throw err
+        }
+        .map { prefs ->
+            prefs[Keys.STARTER_VERSION] ?: if (prefs[Keys.STARTER_SEEDED] == true) 1 else 0
+        }
 
     suspend fun setAppTheme(theme: AppTheme) {
         context.readerDataStore.edit {
@@ -148,8 +163,13 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun getKnownFoliumFiles(): Set<String> =
-        context.readerDataStore.data.first()[Keys.KNOWN_FOLIUM_FILES] ?: emptySet()
+    suspend fun getKnownFoliumFiles(): Set<String> = runCatching {
+        context.readerDataStore.data
+            .catch { err ->
+                if (err is IOException) emit(emptyPreferences()) else throw err
+            }
+            .first()[Keys.KNOWN_FOLIUM_FILES] ?: emptySet()
+    }.getOrDefault(emptySet())
 
     suspend fun addKnownFoliumFiles(keys: Collection<String>) {
         if (keys.isEmpty()) return

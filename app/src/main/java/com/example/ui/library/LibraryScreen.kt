@@ -46,24 +46,16 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import com.example.ui.components.FoliumIcons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Eco
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -267,9 +259,9 @@ fun LibraryScreen(
                     ) {
                         Icon(
                             imageVector = if (prefs.libraryViewMode == LibraryViewMode.GRID) {
-                                Icons.Outlined.ViewAgenda
+                                FoliumIcons.ViewAgenda
                             } else {
-                                Icons.Outlined.GridView
+                                FoliumIcons.GridView
                             },
                             contentDescription = if (prefs.libraryViewMode == LibraryViewMode.GRID) {
                                 s.viewList
@@ -286,9 +278,9 @@ fun LibraryScreen(
                         modifier = Modifier.testTag("library_dark_mode_button")
                     ) {
                         val themeIcon = when (prefs.appTheme) {
-                            AppTheme.LIGHT -> Icons.Outlined.LightMode
-                            AppTheme.MOSS -> Icons.Outlined.Eco
-                            AppTheme.DARK -> Icons.Outlined.DarkMode
+                            AppTheme.LIGHT -> FoliumIcons.LightMode
+                            AppTheme.MOSS -> FoliumIcons.Eco
+                            AppTheme.DARK -> FoliumIcons.DarkMode
                         }
                         Icon(
                             imageVector = themeIcon,
@@ -744,7 +736,7 @@ private fun BookCoverThumbnail(
                     .padding(10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.MenuBook,
+                    imageVector = FoliumIcons.MenuBook,
                     contentDescription = null,
                     modifier = Modifier
                         .size(24.dp)
@@ -834,7 +826,7 @@ private fun MatteBookListCard(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.BookmarkBorder,
+                                    imageVector = FoliumIcons.BookmarkBorder,
                                     contentDescription = null,
                                     modifier = Modifier.size(14.dp),
                                     tint = MaterialTheme.colorScheme.onSurface
@@ -1004,7 +996,7 @@ private fun MatteBookGridCard(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.BookmarkBorder,
+                                    imageVector = FoliumIcons.BookmarkBorder,
                                     contentDescription = null,
                                     modifier = Modifier.size(12.dp),
                                     tint = MaterialTheme.colorScheme.onSurface
@@ -1152,7 +1144,7 @@ private fun BookCardOptionsMenu(
                 text = { Text(s.moveToBooks) },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Outlined.MenuBook,
+                        imageVector = FoliumIcons.MenuBook,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1166,7 +1158,7 @@ private fun BookCardOptionsMenu(
                 text = { Text(s.moveToManga) },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Outlined.AutoStories,
+                        imageVector = FoliumIcons.AutoStories,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1185,7 +1177,7 @@ private fun BookCardOptionsMenu(
             },
             leadingIcon = {
                 Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
+                    imageVector = FoliumIcons.DeleteOutline,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.error
@@ -1318,7 +1310,7 @@ private fun EmptyNotesState(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
-                imageVector = Icons.Outlined.BookmarkBorder,
+                imageVector = FoliumIcons.BookmarkBorder,
                 contentDescription = null,
                 modifier = Modifier.size(44.dp),
                 tint = MaterialTheme.colorScheme.onSurface
@@ -1350,7 +1342,7 @@ private fun EmptyLibraryState(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
-                imageVector = Icons.Outlined.MenuBook,
+                imageVector = FoliumIcons.MenuBook,
                 contentDescription = null,
                 modifier = Modifier.size(44.dp),
                 tint = MaterialTheme.colorScheme.onSurface

@@ -42,18 +42,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import com.example.ui.components.FoliumIcons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Article
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Eco
-import androidx.compose.material.icons.outlined.FormatListBulleted
-import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.outlined.TextFields
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -239,9 +231,9 @@ fun ReaderScreen(
                         ) {
                             Icon(
                                 imageVector = if (uiState.pdfViewMode == PdfViewMode.PAGE) {
-                                    Icons.Outlined.Article
+                                    FoliumIcons.Article
                                 } else {
-                                    Icons.Outlined.PictureAsPdf
+                                    FoliumIcons.PictureAsPdf
                                 },
                                 contentDescription = if (uiState.pdfViewMode == PdfViewMode.PAGE) {
                                     stringResource(R.string.pdf_text_mode)
@@ -259,9 +251,9 @@ fun ReaderScreen(
                         modifier = Modifier.testTag("reader_dark_mode_button")
                     ) {
                         val themeIcon = when (prefs.appTheme) {
-                            AppTheme.LIGHT -> Icons.Outlined.LightMode
-                            AppTheme.MOSS -> Icons.Outlined.Eco
-                            AppTheme.DARK -> Icons.Outlined.DarkMode
+                            AppTheme.LIGHT -> FoliumIcons.LightMode
+                            AppTheme.MOSS -> FoliumIcons.Eco
+                            AppTheme.DARK -> FoliumIcons.DarkMode
                         }
                         Icon(
                             imageVector = themeIcon,
@@ -288,7 +280,7 @@ fun ReaderScreen(
                             }
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.BookmarkBorder,
+                                imageVector = FoliumIcons.BookmarkBorder,
                                 contentDescription = stringResource(R.string.annotations),
                                 modifier = Modifier.size(21.dp),
                                 tint = MaterialTheme.colorScheme.onBackground
@@ -301,7 +293,7 @@ fun ReaderScreen(
                         modifier = Modifier.testTag("reader_settings_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Tune,
+                            imageVector = FoliumIcons.Tune,
                             contentDescription = "Ajustes",
                             modifier = Modifier.size(21.dp),
                             tint = MaterialTheme.colorScheme.onBackground
@@ -806,7 +798,7 @@ private fun PdfPageViewer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.TextFields,
+                        imageVector = FoliumIcons.TextFields,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -955,7 +947,7 @@ private fun ReaderBottomNavigator(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.FormatListBulleted,
+                            imageVector = FoliumIcons.FormatListBulleted,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )

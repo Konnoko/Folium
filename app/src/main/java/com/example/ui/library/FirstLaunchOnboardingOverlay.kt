@@ -27,12 +27,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoStories
+import com.example.ui.components.FoliumIcons
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CreateNewFolder
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.TouchApp
-import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -186,17 +182,17 @@ fun FirstLaunchOnboardingOverlay(
                     // 3-step quick guide
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         OnboardingGuideStep(
-                            icon = Icons.Outlined.AutoStories,
+                            icon = FoliumIcons.AutoStories,
                             title = s.onboardingTipLibraryTitle,
                             body = s.onboardingTipLibraryBody
                         )
                         OnboardingGuideStep(
-                            icon = Icons.Outlined.Translate,
+                            icon = FoliumIcons.Translate,
                             title = s.onboardingTipReaderTitle,
                             body = s.onboardingTipReaderBody
                         )
                         OnboardingGuideStep(
-                            icon = Icons.Outlined.TouchApp,
+                            icon = FoliumIcons.TouchApp,
                             title = s.onboardingTipGesturesTitle,
                             body = s.onboardingTipGesturesBody
                         )
@@ -293,7 +289,7 @@ fun FirstLaunchOnboardingOverlay(
                                         horizontalArrangement = Arrangement.Center
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.CreateNewFolder,
+                                            imageVector = FoliumIcons.CreateNewFolder,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )
@@ -324,7 +320,7 @@ fun FirstLaunchOnboardingOverlay(
                                         horizontalArrangement = Arrangement.Center
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.FolderOpen,
+                                            imageVector = FoliumIcons.FolderOpen,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )

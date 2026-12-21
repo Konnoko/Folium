@@ -20,13 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.OpenInBrowser
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Shop
-import androidx.compose.material.icons.outlined.TouchApp
-import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -284,7 +278,7 @@ fun MatteGesturesSection(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.TouchApp,
+                                    imageVector = FoliumIcons.TouchApp,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -487,7 +481,7 @@ fun LibrarySettingsSheet(
                                     horizontalArrangement = Arrangement.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.FolderOpen,
+                                        imageVector = FoliumIcons.FolderOpen,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -564,7 +558,7 @@ fun LibrarySettingsSheet(
                         )
                     }
                     Icon(
-                        imageVector = Icons.Outlined.Translate,
+                        imageVector = FoliumIcons.Translate,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp)
                     )
@@ -602,7 +596,7 @@ fun TranslatorSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Translate,
+                    imageVector = FoliumIcons.Translate,
                     contentDescription = null,
                     modifier = Modifier.size(22.dp)
                 )
@@ -670,7 +664,7 @@ fun TranslatorSettingsSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = if (isSelected) Icons.Outlined.Check else Icons.Outlined.RadioButtonUnchecked,
+                            imageVector = if (isSelected) Icons.Outlined.Check else FoliumIcons.RadioButtonUnchecked,
                             contentDescription = null,
                             modifier = Modifier.size(20.dp)
                         )
@@ -787,7 +781,7 @@ fun TranslatorNotInstalledDialog(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Translate,
+                                imageVector = FoliumIcons.Translate,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -813,7 +807,7 @@ fun TranslatorNotInstalledDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.OpenInBrowser,
+                            imageVector = FoliumIcons.OpenInBrowser,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -838,7 +832,7 @@ fun TranslatorNotInstalledDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Translate,
+                            imageVector = FoliumIcons.Translate,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -853,7 +847,7 @@ fun TranslatorNotInstalledDialog(
         confirmButton = {
             TextButton(onClick = onOpenPlayStore) {
                 Icon(
-                    imageVector = Icons.Outlined.Shop,
+                    imageVector = FoliumIcons.Shop,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                 )

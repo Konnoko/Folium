@@ -43,6 +43,7 @@ abstract class FolioDatabase : RoomDatabase() {
                     "folio_reader.db"
                 )
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -1,4 +1,4 @@
-name: Build Folio APK
+name: Build Folium APK
 
 on:
   push:
@@ -53,7 +53,7 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Prepare debug keystore
+      - name: Prepare signing keystore
         run: |
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
@@ -71,21 +71,36 @@ jobs:
             fi
           fi
 
-      - name: Build Debug APK
+      - name: Build optimized Release APK (Folium.apk)
         run: |
+          KEYSTORE_PATH="$PWD/debug.keystore"
+          SIGN_ARGS=(
+            -Pandroid.injected.signing.store.file="$KEYSTORE_PATH"
+            -Pandroid.injected.signing.store.password=android
+            -Pandroid.injected.signing.key.alias=androiddebugkey
+            -Pandroid.injected.signing.key.password=android
+          )
+
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x gradlew
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+            ./gradlew :app:assembleRelease --no-daemon --stacktrace "${SIGN_ARGS[@]}"
           else
-            gradle :app:assembleDebug --no-daemon --stacktrace
+            gradle :app:assembleRelease --no-daemon --stacktrace "${SIGN_ARGS[@]}"
           fi
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Folio-debug.apk
+
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            APK_SRC="app/build/outputs/apk/release/app-release-unsigned.apk"
+          fi
+          mkdir -p dist
+          cp "$APK_SRC" dist/Folium.apk
+          ls -lh dist/Folium.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Folio-debug-apk
-          path: app/build/outputs/apk/debug/Folio-debug.apk
+          name: Folium-apk
+          path: dist/Folium.apk
           if-no-files-found: error
 
       - name: Publish APK to GitHub Release
@@ -93,10 +108,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest app/build/outputs/apk/debug/Folio-debug.apk --clobber
+            gh release upload latest dist/Folium.apk --clobber
           else
-            gh release create latest app/build/outputs/apk/debug/Folio-debug.apk \
-              --title "Folio APK" \
-              --notes "APK compilado automáticamente desde GitHub Actions." \
+            gh release create latest dist/Folium.apk \
+              --title "Folium APK" \
+              --notes "APK release optimizado de Folium compilado automáticamente desde GitHub Actions." \
               --latest
           fi

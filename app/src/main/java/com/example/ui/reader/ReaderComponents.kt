@@ -31,19 +31,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.example.ui.components.FoliumIcons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.TouchApp
-import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -567,13 +562,13 @@ fun SelectionActionDock(
                     TranslatorPreference.ASK -> {
                         DockPrimaryButton(
                             label = "DeepL",
-                            icon = Icons.Outlined.Translate,
+                            icon = FoliumIcons.Translate,
                             onClick = { onTranslate(TranslatorTarget.DEEPL) },
                             modifier = Modifier.testTag("translate_deepl_button")
                         )
                         DockPrimaryButton(
                             label = s.googleTranslateName,
-                            icon = Icons.Outlined.Translate,
+                            icon = FoliumIcons.Translate,
                             onClick = { onTranslate(TranslatorTarget.GOOGLE_TRANSLATE) },
                             modifier = Modifier.testTag("translate_google_button")
                         )
@@ -581,13 +576,13 @@ fun SelectionActionDock(
                     TranslatorPreference.DEEPL -> {
                         DockPrimaryButton(
                             label = s.translateWithDeepL,
-                            icon = Icons.Outlined.Translate,
+                            icon = FoliumIcons.Translate,
                             onClick = { onTranslate(TranslatorTarget.DEEPL) },
                             modifier = Modifier.testTag("translate_deepl_button")
                         )
                         DockSecondaryButton(
                             label = "Google",
-                            icon = Icons.Outlined.Translate,
+                            icon = FoliumIcons.Translate,
                             onClick = { onTranslate(TranslatorTarget.GOOGLE_TRANSLATE) },
                             modifier = Modifier.testTag("translate_google_button")
                         )
@@ -595,13 +590,13 @@ fun SelectionActionDock(
                     TranslatorPreference.GOOGLE_TRANSLATE -> {
                         DockPrimaryButton(
                             label = s.googleTranslateName,
-                            icon = Icons.Outlined.Translate,
+                            icon = FoliumIcons.Translate,
                             onClick = { onTranslate(TranslatorTarget.GOOGLE_TRANSLATE) },
                             modifier = Modifier.testTag("translate_google_button")
                         )
                         DockSecondaryButton(
                             label = "DeepL",
-                            icon = Icons.Outlined.Translate,
+                            icon = FoliumIcons.Translate,
                             onClick = { onTranslate(TranslatorTarget.DEEPL) },
                             modifier = Modifier.testTag("translate_deepl_button")
                         )
@@ -610,14 +605,14 @@ fun SelectionActionDock(
 
                 DockSecondaryButton(
                     label = s.annotate,
-                    icon = Icons.Outlined.EditNote,
+                    icon = FoliumIcons.EditNote,
                     onClick = onAnnotate,
                     modifier = Modifier.testTag("annotate_selection_button")
                 )
 
                 DockSecondaryButton(
                     label = s.copy,
-                    icon = Icons.Outlined.ContentCopy,
+                    icon = FoliumIcons.ContentCopy,
                     onClick = onCopy,
                     modifier = Modifier.testTag("copy_selection_button")
                 )
@@ -840,7 +835,7 @@ fun AnnotationEditorSheet(
                         modifier = Modifier.testTag("delete_annotation_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
+                            imageVector = FoliumIcons.DeleteOutline,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.error
@@ -916,7 +911,7 @@ fun AnnotationsListSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.BookmarkBorder,
+                        imageVector = FoliumIcons.BookmarkBorder,
                         contentDescription = null,
                         modifier = Modifier.size(22.dp)
                     )
@@ -1005,14 +1000,14 @@ fun AnnotationsListSheet(
                                         Row {
                                             IconButton(onClick = { onEditAnnotation(item) }) {
                                                 Icon(
-                                                    imageVector = Icons.Outlined.EditNote,
+                                                    imageVector = FoliumIcons.EditNote,
                                                     contentDescription = s.editAnnotationTitle,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                             IconButton(onClick = { onDeleteAnnotation(item.id) }) {
                                                 Icon(
-                                                    imageVector = Icons.Outlined.DeleteOutline,
+                                                    imageVector = FoliumIcons.DeleteOutline,
                                                     contentDescription = s.delete,
                                                     modifier = Modifier.size(18.dp)
                                                 )
@@ -1353,7 +1348,7 @@ fun ReaderSettingsSheet(
                         )
                     }
                     Icon(
-                        imageVector = Icons.Outlined.Translate,
+                        imageVector = FoliumIcons.Translate,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp)
                     )
@@ -1646,7 +1641,7 @@ fun TapZoneEditorOverlay(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.TouchApp,
+                        imageVector = FoliumIcons.TouchApp,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.primary

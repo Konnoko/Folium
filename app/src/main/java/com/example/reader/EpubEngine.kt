@@ -156,8 +156,9 @@ object EpubEngine {
                     zip.getInputStream(entry).use { parseNavToc(it, tocTitles) }
                 }
             }
-            if (tocTitles.isEmpty() && ncxHref != null) {
-                val resolved = resolveZipPath(opfBaseDir, ncxHref!!)
+            val safeNcxHref = ncxHref
+            if (tocTitles.isEmpty() && safeNcxHref != null) {
+                val resolved = resolveZipPath(opfBaseDir, safeNcxHref)
                 zip.getEntry(resolved)?.let { entry ->
                     zip.getInputStream(entry).use { parseNcxToc(it, tocTitles) }
                 }

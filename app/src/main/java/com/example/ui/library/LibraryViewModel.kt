@@ -18,6 +18,9 @@ import com.example.data.model.LibrarySection
 import com.example.data.model.LibraryViewMode
 import com.example.data.model.ReaderPreferences
 import com.example.data.model.TranslatorPreference
+import android.util.Log
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -114,20 +117,33 @@ class LibraryViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
 
+    private val startupExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("FoliumStartup", "Recovered from startup error", throwable)
+    }
+
     init {
-        viewModelScope.launch {
-            repository.ensureStarterLibrarySeeded()
-            val prefs = preferencesRepository.preferences.first()
-            if (prefs.autoScanFoliumFolder) {
-                val scan = repository.scanFoliumFolderForNewContent(forceScanAll = false)
-                if (scan.importedCount > 0) {
-                    statusMessageFlow.value = if (prefs.appLanguage == AppLanguage.EN) {
-                        "${scan.importedCount} new file(s) detected in Folium"
-                    } else {
-                        "${scan.importedCount} archivo(s) nuevo(s) detectado(s) en Folium"
+        viewModelScope.launch(startupExceptionHandler) {
+            runCatching { repository.ensureStarterLibrarySeeded() }
+                .onFailure { Log.e("FoliumStartup", "Starter seeding failed", it) }
+
+            // Defer non-critical disk maintenance past the launch animation & initial frame
+            delay(450L)
+            runCatching { repository.runDeferredStartupMaintenance() }
+                .onFailure { Log.e("FoliumStartup", "Deferred maintenance failed", it) }
+
+            runCatching {
+                val prefs = preferencesRepository.preferences.first()
+                if (prefs.autoScanFoliumFolder) {
+                    val scan = repository.scanFoliumFolderForNewContent(forceScanAll = false)
+                    if (scan.importedCount > 0) {
+                        statusMessageFlow.value = if (prefs.appLanguage == AppLanguage.EN) {
+                            "${scan.importedCount} new file(s) detected in Folium"
+                        } else {
+                            "${scan.importedCount} archivo(s) nuevo(s) detectado(s) en Folium"
+                        }
                     }
                 }
-            }
+            }.onFailure { Log.e("FoliumStartup", "Auto-scan failed", it) }
         }
     }
 

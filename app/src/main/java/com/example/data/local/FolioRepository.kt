@@ -17,6 +17,8 @@ import com.example.reader.StarterDocumentsGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -30,6 +32,7 @@ class FolioRepository(
 ) {
 
     private val folderManager = FoliumFolderManager(context)
+    private val seedMutex = Mutex()
 
     private companion object {
         const val CURRENT_STARTER_VERSION = 7
@@ -52,99 +55,118 @@ class FolioRepository(
         dao.observeAnnotationsForBook(bookId)
 
     suspend fun ensureStarterLibrarySeeded() = withContext(Dispatchers.IO) {
-        val currentVersion = preferencesRepository.starterVersion.first()
-        val currentLanguage = preferencesRepository.preferences.first().appLanguage
+        seedMutex.withLock {
+            runCatching {
+                val currentVersion = preferencesRepository.starterVersion.first()
+                val currentLanguage = preferencesRepository.preferences.first().appLanguage
 
-        if (currentVersion < CURRENT_STARTER_VERSION) {
-            // Remove legacy starter documents and covers
-            dao.getStarterBooks().forEach { legacy ->
-                runCatching { File(legacy.localPath).delete() }
-                legacy.coverPath?.let { runCatching { File(it).delete() } }
+                if (currentVersion < CURRENT_STARTER_VERSION) {
+                    // Remove legacy starter documents and covers
+                    dao.getStarterBooks().forEach { legacy ->
+                        runCatching { File(legacy.localPath).delete() }
+                        legacy.coverPath?.let { runCatching { File(it).delete() } }
+                    }
+                    dao.deleteStarterBooks()
+                    runCatching { File(booksDir, "starter_essays_quiet_reading.epub").delete() }
+                    runCatching { File(booksDir, "starter_cuaderno_mate.pdf").delete() }
+                    runCatching { File(booksDir, "starter_folio_showcase.epub").delete() }
+
+                    val showcaseFile = File(booksDir, STARTER_FILE_NAME)
+                    val tempEpub = File(booksDir, "$STARTER_FILE_NAME.tmp")
+                    runCatching { tempEpub.delete() }
+                    StarterDocumentsGenerator.createFoliumShowcaseEpub(tempEpub, currentLanguage)
+                    if (showcaseFile.exists()) showcaseFile.delete()
+                    if (!tempEpub.renameTo(showcaseFile)) {
+                        tempEpub.copyTo(showcaseFile, overwrite = true)
+                        tempEpub.delete()
+                    }
+
+                    val coverFile = File(coversDir, "cover_starter_${currentLanguage.id}.jpg")
+                    val hasCover = EpubEngine.extractCoverThumbnail(showcaseFile, coverFile)
+                    val epubMeta = EpubEngine.extractMetadata(showcaseFile)
+
+                    val bookId = dao.insertBook(
+                        BookEntity(
+                            title = epubMeta.title,
+                            author = epubMeta.author,
+                            format = DocumentFormat.EPUB.name,
+                            librarySection = LibrarySection.BOOKS.id,
+                            localPath = showcaseFile.absolutePath,
+                            coverPath = if (hasCover) coverFile.absolutePath else null,
+                            totalUnits = epubMeta.chapterCount,
+                            currentUnit = 0,
+                            isStarter = true
+                        )
+                    )
+
+                    dao.insertAnnotation(
+                        AnnotationEntity(
+                            bookId = bookId,
+                            unitIndex = 0,
+                            unitLabel = if (currentLanguage == AppLanguage.EN) "Ch. 1" else "Cap. 1",
+                            selectedText = StarterDocumentsGenerator.starterAnnotationQuote(currentLanguage),
+                            note = StarterDocumentsGenerator.starterAnnotationNote(currentLanguage),
+                            toneId = "sage"
+                        )
+                    )
+
+                    preferencesRepository.markStarterVersion(CURRENT_STARTER_VERSION)
+                }
             }
-            dao.deleteStarterBooks()
-            runCatching { File(booksDir, "starter_essays_quiet_reading.epub").delete() }
-            runCatching { File(booksDir, "starter_cuaderno_mate.pdf").delete() }
-            runCatching { File(booksDir, "starter_folio_showcase.epub").delete() }
-
-            val showcaseFile = File(booksDir, STARTER_FILE_NAME)
-            runCatching { showcaseFile.delete() }
-            StarterDocumentsGenerator.createFoliumShowcaseEpub(showcaseFile, currentLanguage)
-
-            val coverFile = File(coversDir, "cover_starter_${currentLanguage.id}.jpg")
-            val hasCover = EpubEngine.extractCoverThumbnail(showcaseFile, coverFile)
-            val epubMeta = EpubEngine.extractMetadata(showcaseFile)
-
-            val bookId = dao.insertBook(
-                BookEntity(
-                    title = epubMeta.title,
-                    author = epubMeta.author,
-                    format = DocumentFormat.EPUB.name,
-                    librarySection = LibrarySection.BOOKS.id,
-                    localPath = showcaseFile.absolutePath,
-                    coverPath = if (hasCover) coverFile.absolutePath else null,
-                    totalUnits = epubMeta.chapterCount,
-                    currentUnit = 0,
-                    isStarter = true
-                )
-            )
-
-            dao.insertAnnotation(
-                AnnotationEntity(
-                    bookId = bookId,
-                    unitIndex = 0,
-                    unitLabel = if (currentLanguage == AppLanguage.EN) "Ch. 1" else "Cap. 1",
-                    selectedText = StarterDocumentsGenerator.starterAnnotationQuote(currentLanguage),
-                    note = StarterDocumentsGenerator.starterAnnotationNote(currentLanguage),
-                    toneId = "sage"
-                )
-            )
-
-            preferencesRepository.markStarterVersion(CURRENT_STARTER_VERSION)
         }
+    }
 
-        // Lazily backfill missing covers for any existing user-imported books
-        backfillMissingCovers()
-
-        // Ensure the Folium folder exists and contains the current library metadata backup
-        folderManager.ensureFoliumWorkspaceCreated()
-        syncBackupToFoliumFolder()
+    suspend fun runDeferredStartupMaintenance() = withContext(Dispatchers.IO) {
+        runCatching { backfillMissingCovers() }
+        runCatching { folderManager.ensureFoliumWorkspaceCreated() }
+        runCatching { syncBackupToFoliumFolder() }
     }
 
     suspend fun syncStarterGuideLanguage(language: AppLanguage) = withContext(Dispatchers.IO) {
-        val starterBooks = dao.getStarterBooks()
-        if (starterBooks.isEmpty()) return@withContext
+        seedMutex.withLock {
+            runCatching {
+                val starterBooks = dao.getStarterBooks()
+                if (starterBooks.isEmpty()) return@withLock
 
-        starterBooks.forEach { starter ->
-            val file = File(starter.localPath)
-            StarterDocumentsGenerator.createFoliumShowcaseEpub(file, language)
+                starterBooks.forEach { starter ->
+                    val file = File(starter.localPath)
+                    val tempEpub = File(file.parentFile ?: booksDir, "${file.name}.tmp")
+                    runCatching { tempEpub.delete() }
+                    StarterDocumentsGenerator.createFoliumShowcaseEpub(tempEpub, language)
+                    if (!tempEpub.renameTo(file)) {
+                        tempEpub.copyTo(file, overwrite = true)
+                        tempEpub.delete()
+                    }
 
-            val newCover = File(coversDir, "cover_starter_${language.id}.jpg")
-            val hasCover = EpubEngine.extractCoverThumbnail(file, newCover)
-            if (starter.coverPath != newCover.absolutePath) {
-                starter.coverPath?.let { runCatching { File(it).delete() } }
-            }
+                    val newCover = File(coversDir, "cover_starter_${language.id}.jpg")
+                    val hasCover = EpubEngine.extractCoverThumbnail(file, newCover)
+                    if (starter.coverPath != newCover.absolutePath) {
+                        starter.coverPath?.let { runCatching { File(it).delete() } }
+                    }
 
-            val newTitle = StarterDocumentsGenerator.starterTitle(language)
-            dao.updateStarterBookMeta(
-                bookId = starter.id,
-                title = newTitle,
-                coverPath = if (hasCover) newCover.absolutePath else null
-            )
-
-            // Keep the default starter sample annotation in sync if user hasn't customized it
-            val annotations = dao.getAnnotationsForBookOnce(starter.id)
-            val defaultQuoteEs = StarterDocumentsGenerator.starterAnnotationQuote(AppLanguage.ES)
-            val defaultQuoteEn = StarterDocumentsGenerator.starterAnnotationQuote(AppLanguage.EN)
-            annotations.firstOrNull {
-                it.selectedText == defaultQuoteEs || it.selectedText == defaultQuoteEn
-            }?.let { ann ->
-                dao.updateAnnotation(
-                    ann.copy(
-                        unitLabel = if (language == AppLanguage.EN) "Ch. 1" else "Cap. 1",
-                        selectedText = StarterDocumentsGenerator.starterAnnotationQuote(language),
-                        note = StarterDocumentsGenerator.starterAnnotationNote(language)
+                    val newTitle = StarterDocumentsGenerator.starterTitle(language)
+                    dao.updateStarterBookMeta(
+                        bookId = starter.id,
+                        title = newTitle,
+                        coverPath = if (hasCover) newCover.absolutePath else null
                     )
-                )
+
+                    // Keep the default starter sample annotation in sync if user hasn't customized it
+                    val annotations = dao.getAnnotationsForBookOnce(starter.id)
+                    val defaultQuoteEs = StarterDocumentsGenerator.starterAnnotationQuote(AppLanguage.ES)
+                    val defaultQuoteEn = StarterDocumentsGenerator.starterAnnotationQuote(AppLanguage.EN)
+                    annotations.firstOrNull {
+                        it.selectedText == defaultQuoteEs || it.selectedText == defaultQuoteEn
+                    }?.let { ann ->
+                        dao.updateAnnotation(
+                            ann.copy(
+                                unitLabel = if (language == AppLanguage.EN) "Ch. 1" else "Cap. 1",
+                                selectedText = StarterDocumentsGenerator.starterAnnotationQuote(language),
+                                note = StarterDocumentsGenerator.starterAnnotationNote(language)
+                            )
+                        )
+                    }
+                }
             }
         }
     }
