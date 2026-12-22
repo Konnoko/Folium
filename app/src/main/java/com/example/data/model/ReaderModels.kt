@@ -98,28 +98,20 @@ enum class LibrarySection(val id: String) {
     }
 }
 
-enum class TapZoneShape(val id: String) {
-    RECTANGLE("rectangle"),
-    ROUNDED("rounded"),
-    PILL("pill");
-
-    companion object {
-        fun fromId(id: String): TapZoneShape =
-            entries.firstOrNull { it.id == id } ?: RECTANGLE
-    }
-}
-
 data class SingleTapZone(
     val xFraction: Float,
     val yFraction: Float,
     val widthFraction: Float,
-    val heightFraction: Float,
-    val shape: TapZoneShape = TapZoneShape.RECTANGLE
+    val heightFraction: Float
 ) {
+    /** Distance from the right edge of the container to the pill's right edge. */
+    val rightEdgeInset: Float
+        get() = 1f - (xFraction + widthFraction)
+
     fun clamped(): SingleTapZone {
-        val w = widthFraction.coerceIn(0.05f, 0.92f)
-        val h = heightFraction.coerceIn(0.06f, 0.92f)
-        // Allow up to 75% of the zone to sit outside screen edges
+        val w = widthFraction.coerceIn(0.05f, 0.32f)
+        val h = heightFraction.coerceIn(0.12f, 0.92f)
+        // Allow up to 75% of the pill to tuck softly past screen edges
         val x = xFraction.coerceIn(-w * 0.75f, 1f - w * 0.25f)
         val y = yFraction.coerceIn(-h * 0.75f, 1f - h * 0.25f)
         return copy(xFraction = x, yFraction = y, widthFraction = w, heightFraction = h)
@@ -137,21 +129,58 @@ data class TapZoneConfig(
         transparencyPercent = transparencyPercent.coerceIn(0f, 100f)
     )
 
+    fun isMirrored(tolerance: Float = 0.002f): Boolean {
+        return kotlin.math.abs(prevZone.widthFraction - nextZone.widthFraction) <= tolerance &&
+            kotlin.math.abs(prevZone.heightFraction - nextZone.heightFraction) <= tolerance &&
+            kotlin.math.abs(prevZone.yFraction - nextZone.yFraction) <= tolerance &&
+            kotlin.math.abs(prevZone.xFraction - nextZone.rightEdgeInset) <= tolerance
+    }
+
+    /**
+     * Synchronizes both pills to identical size, vertical position, and distance from
+     * their respective left/right screen edges.
+     */
+    fun mirrored(
+        widthFraction: Float = (prevZone.widthFraction + nextZone.widthFraction) * 0.5f,
+        heightFraction: Float = (prevZone.heightFraction + nextZone.heightFraction) * 0.5f,
+        yFraction: Float = (prevZone.yFraction + nextZone.yFraction) * 0.5f,
+        edgeInset: Float = (prevZone.xFraction + nextZone.rightEdgeInset) * 0.5f
+    ): TapZoneConfig {
+        val w = widthFraction.coerceIn(0.05f, 0.32f)
+        val h = heightFraction.coerceIn(0.12f, 0.92f)
+        val maxEdge = (0.5f - w - 0.01f).coerceAtLeast(-w * 0.75f)
+        val edge = edgeInset.coerceIn(-w * 0.75f, maxEdge)
+        val y = yFraction.coerceIn(-h * 0.75f, 1f - h * 0.25f)
+        return copy(
+            prevZone = SingleTapZone(
+                xFraction = edge,
+                yFraction = y,
+                widthFraction = w,
+                heightFraction = h
+            ),
+            nextZone = SingleTapZone(
+                xFraction = 1f - w - edge,
+                yFraction = y,
+                widthFraction = w,
+                heightFraction = h
+            ),
+            transparencyPercent = transparencyPercent.coerceIn(0f, 100f)
+        )
+    }
+
     companion object {
         fun defaultPrevZone() = SingleTapZone(
             xFraction = 0.015f,
             yFraction = 0.20f,
             widthFraction = 0.075f,
-            heightFraction = 0.60f,
-            shape = TapZoneShape.RECTANGLE
+            heightFraction = 0.60f
         )
 
         fun defaultNextZone() = SingleTapZone(
             xFraction = 0.910f,
             yFraction = 0.20f,
             widthFraction = 0.075f,
-            heightFraction = 0.60f,
-            shape = TapZoneShape.RECTANGLE
+            heightFraction = 0.60f
         )
     }
 }
@@ -228,6 +257,7 @@ data class AnnotationEntity(
     val selectedText: String,
     val note: String = "",
     val toneId: String = "sand",
+    val imagePath: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

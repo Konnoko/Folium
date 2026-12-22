@@ -9,16 +9,20 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -27,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,28 +43,48 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.model.TranslatorPreference
-import com.example.reader.TextSelectionHelper
-import com.example.reader.TranslatorTarget
+import com.example.reader.CloudTranslationStage
 import com.example.ui.i18n.LocalFolioStrings
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ImageOcrSheet(
-    isScanning: Boolean,
-    initialText: String,
+fun CloudTranslationSheet(
+    isTranslating: Boolean,
+    stage: CloudTranslationStage,
+    targetLanguageCode: String,
+    translatedText: String,
     errorMessage: String?,
-    translatorPreference: TranslatorPreference,
+    noTextDetected: Boolean,
+    usingCustomKey: Boolean = false,
+    isSavingFavorite: Boolean = false,
+    isFavoriteSaved: Boolean = false,
+    onSelectTargetLanguage: (String) -> Unit,
+    onRetry: () -> Unit,
+    onSaveFavorite: ((translatedText: String, note: String) -> Unit)? = null,
     onCopy: (String) -> Unit,
-    onTranslate: (TranslatorTarget, String) -> Unit,
-    onScanAnotherImage: () -> Unit,
     onAnnotate: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val s = LocalFolioStrings.current
-    var editableText by remember(initialText, isScanning) { mutableStateOf(initialText) }
-    val trimmed = editableText.trim()
-    val wordCount = remember(trimmed) { TextSelectionHelper.countWords(trimmed) }
+    var editableTranslation by remember { mutableStateOf(translatedText) }
+    var optionalNote by remember { mutableStateOf("") }
+    LaunchedEffect(translatedText, isTranslating) {
+        if (isTranslating || editableTranslation.isEmpty() || translatedText.isNotEmpty()) {
+            editableTranslation = translatedText
+        }
+    }
+    LaunchedEffect(isTranslating) {
+        if (isTranslating) {
+            optionalNote = ""
+        }
+    }
+    val trimmedTranslation = editableTranslation.trim()
+    val stageLabel = when {
+        isSavingFavorite -> s.cloudTranslateSavingStage
+        stage == CloudTranslationStage.CROPPING -> s.cloudTranslateStageCropping
+        stage == CloudTranslationStage.SENDING -> s.cloudTranslateStageSending
+        else -> s.cloudTranslateStageTranslating
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -77,46 +102,91 @@ fun ImageOcrSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = s.ocrSheetTitle,
+                    text = s.cloudTranslateSheetTitle,
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    text = s.ocrSheetSubtitle,
+                    text = if (usingCustomKey) s.cloudTranslateCustomKeySubtitle else s.cloudTranslateSheetSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            when {
-                isScanning -> {
+            // Target language quick switch (Español / English)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "es" to s.languageEs,
+                    "en" to s.languageEn
+                ).forEach { (code, label) ->
+                    val selected = targetLanguageCode.equals(code, ignoreCase = true)
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(enabled = !isTranslating && !isSavingFavorite) {
+                                if (!selected) onSelectTargetLanguage(code)
+                            }
+                            .testTag("cloud_translate_lang_$code"),
+                        shape = MaterialTheme.shapes.small,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        )
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 32.dp, horizontal = 20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(28.dp),
-                                strokeWidth = 2.5.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
                             Text(
-                                text = s.ocrScanning,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                             )
                         }
                     }
                 }
+            }
 
-                !errorMessage.isNullOrBlank() -> {
+            if (isTranslating || isSavingFavorite) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stageLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("cloud_translate_stage_label")
+                        )
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .testTag("cloud_translate_progress_bar"),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    }
+                }
+            }
+
+            when {
+                !isTranslating && !errorMessage.isNullOrBlank() -> {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.medium,
@@ -127,10 +197,10 @@ fun ImageOcrSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = s.ocrErrorTitle,
+                                text = s.cloudTranslateErrorTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -139,11 +209,18 @@ fun ImageOcrSheet(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            TranslationActionButton(
+                                label = s.cloudTranslateRetry,
+                                icon = FoliumIcons.Translate,
+                                primary = true,
+                                onClick = onRetry,
+                                modifier = Modifier.testTag("cloud_translate_retry_button")
+                            )
                         }
                     }
                 }
 
-                trimmed.isEmpty() -> {
+                !isTranslating && (noTextDetected || trimmedTranslation.isEmpty()) -> {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.medium,
@@ -158,11 +235,11 @@ fun ImageOcrSheet(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = s.ocrNoTextTitle,
+                                text = s.cloudTranslateNoTextTitle,
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = s.ocrNoTextBody,
+                                text = s.cloudTranslateNoTextBody,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -170,99 +247,74 @@ fun ImageOcrSheet(
                     }
                 }
 
-                else -> {
+                trimmedTranslation.isNotEmpty() -> {
                     OutlinedTextField(
-                        value = editableText,
-                        onValueChange = { editableText = it },
+                        value = if (isTranslating) translatedText else editableTranslation,
+                        onValueChange = { if (!isTranslating && !isSavingFavorite) editableTranslation = it },
+                        readOnly = isTranslating || isSavingFavorite,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 260.dp)
-                            .testTag("ocr_extracted_text_field"),
-                        label = { Text(s.ocrExtractedLabel) },
+                            .heightIn(min = 110.dp, max = 260.dp)
+                            .testTag("cloud_translated_text_field"),
+                        label = { Text(s.cloudTranslateResultLabel) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
                             unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                         )
                     )
 
-                    Text(
-                        text = s.selectionWordCount(wordCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        when (translatorPreference) {
-                            TranslatorPreference.ASK -> {
-                                OcrActionButton(
-                                    label = "DeepL",
-                                    icon = FoliumIcons.Translate,
-                                    primary = true,
-                                    onClick = { onTranslate(TranslatorTarget.DEEPL, trimmed) },
-                                    modifier = Modifier.testTag("ocr_translate_deepl_button")
-                                )
-                                OcrActionButton(
-                                    label = s.googleTranslateName,
-                                    icon = FoliumIcons.Translate,
-                                    primary = true,
-                                    onClick = { onTranslate(TranslatorTarget.GOOGLE_TRANSLATE, trimmed) },
-                                    modifier = Modifier.testTag("ocr_translate_google_button")
-                                )
-                            }
-                            TranslatorPreference.DEEPL -> {
-                                OcrActionButton(
-                                    label = s.translateWithDeepL,
-                                    icon = FoliumIcons.Translate,
-                                    primary = true,
-                                    onClick = { onTranslate(TranslatorTarget.DEEPL, trimmed) },
-                                    modifier = Modifier.testTag("ocr_translate_deepl_button")
-                                )
-                                OcrActionButton(
-                                    label = "Google",
-                                    icon = FoliumIcons.Translate,
-                                    primary = false,
-                                    onClick = { onTranslate(TranslatorTarget.GOOGLE_TRANSLATE, trimmed) },
-                                    modifier = Modifier.testTag("ocr_translate_google_button")
-                                )
-                            }
-                            TranslatorPreference.GOOGLE_TRANSLATE -> {
-                                OcrActionButton(
-                                    label = s.googleTranslateName,
-                                    icon = FoliumIcons.Translate,
-                                    primary = true,
-                                    onClick = { onTranslate(TranslatorTarget.GOOGLE_TRANSLATE, trimmed) },
-                                    modifier = Modifier.testTag("ocr_translate_google_button")
-                                )
-                                OcrActionButton(
-                                    label = "DeepL",
-                                    icon = FoliumIcons.Translate,
-                                    primary = false,
-                                    onClick = { onTranslate(TranslatorTarget.DEEPL, trimmed) },
-                                    modifier = Modifier.testTag("ocr_translate_deepl_button")
-                                )
-                            }
-                        }
-
-                        OcrActionButton(
-                            label = s.copy,
-                            icon = FoliumIcons.ContentCopy,
-                            primary = false,
-                            onClick = { onCopy(trimmed) },
-                            modifier = Modifier.testTag("ocr_copy_button")
+                    if (!isTranslating) {
+                        OutlinedTextField(
+                            value = optionalNote,
+                            onValueChange = { if (!isSavingFavorite) optionalNote = it },
+                            enabled = !isSavingFavorite,
+                            maxLines = 3,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cloud_translate_note_field"),
+                            label = { Text(s.noteInputLabel) },
+                            placeholder = { Text(s.cloudTranslateOptionalNotePlaceholder) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                            )
                         )
 
-                        if (onAnnotate != null) {
-                            OcrActionButton(
-                                label = s.annotate,
-                                icon = FoliumIcons.EditNote,
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (onSaveFavorite != null) {
+                                TranslationActionButton(
+                                    label = if (isFavoriteSaved) s.cloudTranslateFavoritedButton else s.cloudTranslateFavoriteButton,
+                                    icon = if (isFavoriteSaved) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    primary = !isFavoriteSaved,
+                                    enabled = !isSavingFavorite && !isFavoriteSaved,
+                                    onClick = { onSaveFavorite(trimmedTranslation, optionalNote.trim()) },
+                                    modifier = Modifier.testTag("cloud_translate_favorite_button")
+                                )
+                            }
+
+                            TranslationActionButton(
+                                label = s.copy,
+                                icon = FoliumIcons.ContentCopy,
                                 primary = false,
-                                onClick = { onAnnotate(trimmed) },
-                                modifier = Modifier.testTag("ocr_annotate_button")
+                                enabled = !isSavingFavorite,
+                                onClick = { onCopy(trimmedTranslation) },
+                                modifier = Modifier.testTag("cloud_translate_copy_button")
                             )
+
+                            if (onAnnotate != null) {
+                                TranslationActionButton(
+                                    label = s.annotate,
+                                    icon = FoliumIcons.EditNote,
+                                    primary = false,
+                                    enabled = !isSavingFavorite,
+                                    onClick = { onAnnotate(trimmedTranslation) },
+                                    modifier = Modifier.testTag("cloud_translate_annotate_button")
+                                )
+                            }
                         }
                     }
                 }
@@ -275,31 +327,23 @@ fun ImageOcrSheet(
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
                     .clip(MaterialTheme.shapes.small)
-                    .clickable(onClick = onScanAnotherImage)
-                    .testTag("ocr_pick_another_image_button"),
+                    .clickable(onClick = onDismiss)
+                    .testTag("cloud_translate_done_button"),
                 shape = MaterialTheme.shapes.small,
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = FoliumIcons.DocumentScanner,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                    Text(
+                        text = s.close,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium
                     )
-                    Box(modifier = Modifier.padding(start = 8.dp)) {
-                        Text(
-                            text = s.ocrPickImageButton,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
                 }
             }
         }
@@ -307,10 +351,11 @@ fun ImageOcrSheet(
 }
 
 @Composable
-private fun OcrActionButton(
+private fun TranslationActionButton(
     label: String,
     icon: ImageVector,
     primary: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -318,7 +363,7 @@ private fun OcrActionButton(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .clip(MaterialTheme.shapes.small)
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         shape = MaterialTheme.shapes.small,
         color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
         contentColor = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,

@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -40,10 +41,15 @@ import com.example.ui.theme.FoliumMotion
 
 class MainActivity : ComponentActivity() {
 
+    private var pendingExternalUri by mutableStateOf<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val incomingUri = if (intent?.action == Intent.ACTION_VIEW) intent.data else null
+        // Configure App Check with launch intent before any UI, ViewModels, or Firebase operations
+        configureAppCheck(this, intent)
+
+        pendingExternalUri = if (intent?.action == Intent.ACTION_VIEW) intent.data else null
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -73,6 +79,7 @@ class MainActivity : ComponentActivity() {
             }
 
             // Fixed Botanical Bloom cold-launch animation
+            val incomingUri = pendingExternalUri
             var hasPlayedColdLaunch by rememberSaveable { mutableStateOf(false) }
             var showLaunchOverlay by remember { mutableStateOf(incomingUri == null) }
 
@@ -98,8 +105,12 @@ class MainActivity : ComponentActivity() {
 
                         LaunchedEffect(incomingUri) {
                             if (incomingUri != null) {
-                                libraryViewModel.importDocument(incomingUri) { newBookId ->
-                                    navController.navigate("reader/$newBookId")
+                                showLaunchOverlay = false
+                                libraryViewModel.prepareExternalPreview(incomingUri) { token ->
+                                    pendingExternalUri = null
+                                    navController.navigate("reader/-1?externalToken=${Uri.encode(token)}") {
+                                        popUpTo("library") { inclusive = false }
+                                    }
                                 }
                             }
                         }
@@ -127,24 +138,39 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             composable(
-                                route = "reader/{bookId}?unit={unit}",
+                                route = "reader/{bookId}?unit={unit}&externalToken={externalToken}",
                                 arguments = listOf(
                                     navArgument("bookId") { type = NavType.LongType },
                                     navArgument("unit") {
                                         type = NavType.IntType
                                         defaultValue = -1
+                                    },
+                                    navArgument("externalToken") {
+                                        type = NavType.StringType
+                                        defaultValue = ""
                                     }
                                 )
                             ) { backStackEntry ->
                                 val bookId = backStackEntry.arguments?.getLong("bookId") ?: return@composable
                                 val initialUnit = backStackEntry.arguments?.getInt("unit") ?: -1
+                                val externalToken = backStackEntry.arguments?.getString("externalToken").orEmpty()
                                 val readerViewModel: ReaderViewModel = viewModel(
-                                    key = "reader_${bookId}_$initialUnit",
-                                    factory = ReaderViewModel.Factory(application, bookId, initialUnit)
+                                    key = "reader_${bookId}_${initialUnit}_$externalToken",
+                                    factory = ReaderViewModel.Factory(
+                                        application = application,
+                                        bookId = bookId,
+                                        initialUnit = initialUnit,
+                                        externalToken = externalToken.ifBlank { null }
+                                    )
                                 )
                                 ReaderScreen(
                                     viewModel = readerViewModel,
-                                    onBack = { navController.popBackStack() }
+                                    onBack = { navController.popBackStack() },
+                                    onExternalSaved = { newBookId, unit ->
+                                        navController.navigate("reader/$newBookId?unit=$unit") {
+                                            popUpTo("library") { inclusive = false }
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -166,6 +192,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == Intent.ACTION_VIEW) {
+            pendingExternalUri = intent.data
         }
     }
 }

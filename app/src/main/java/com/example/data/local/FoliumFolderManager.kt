@@ -11,6 +11,7 @@ import com.example.data.model.AnnotationEntity
 import com.example.data.model.BookEntity
 import com.example.data.model.DocumentFormat
 import com.example.data.model.LibrarySection
+import com.example.reader.ExternalDocumentBridge
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -30,6 +31,13 @@ data class FoliumScanResult(
     val importedCount: Int,
     val importedTitles: List<String>,
     val folderDisplayPath: String
+)
+
+data class FoliumSavedFileInfo(
+    val savedFile: File,
+    val relativePath: String,
+    val sourceKey: String,
+    val fileSize: Long
 )
 
 class FoliumFolderManager(private val context: Context) {
@@ -186,6 +194,130 @@ class FoliumFolderManager(private val context: Context) {
         return discovered
     }
 
+    /**
+     * Lists only direct manga series subfolders inside Folium's own Manga folder
+     * (and linked SAF Manga subfolder if configured). Never scans external download directories.
+     */
+    fun listMangaFolderNames(treeUriString: String?): List<String> {
+        val names = linkedMapOf<String, String>()
+        val localMangaDir = File(ensureFoliumWorkspaceCreated(), "Manga")
+        if (localMangaDir.exists() && localMangaDir.isDirectory) {
+            localMangaDir.listFiles()
+                ?.filter { it.isDirectory && !it.name.startsWith(".") }
+                ?.forEach { dir ->
+                    names.putIfAbsent(dir.name.lowercase(), dir.name)
+                }
+        }
+
+        if (!treeUriString.isNullOrBlank()) {
+            runCatching {
+                val treeUri = Uri.parse(treeUriString)
+                val rootUri = resolvePickedSafRoot(treeUri) ?: return@runCatching
+                val mangaDirUri = findChildDirByName(treeUri, rootUri, "Manga") ?: return@runCatching
+                listDirectChildDirs(treeUri, mangaDirUri).forEach { name ->
+                    names.putIfAbsent(name.lowercase(), name)
+                }
+            }
+        }
+
+        return names.values.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    }
+
+    /**
+     * Saves only a single external document file into Folium's Libros/Manga folder (or inside
+     * an existing Manga series subfolder), optionally mirroring that single file to a linked SAF folder.
+     */
+    fun saveSingleFileToFolium(
+        sourceFile: File,
+        renamedBaseName: String,
+        format: DocumentFormat,
+        section: LibrarySection,
+        seriesFolderName: String?,
+        treeUriString: String?
+    ): FoliumSavedFileInfo {
+        val safeBase = ExternalDocumentBridge.sanitizeFileBaseName(renamedBaseName)
+        val sectionFolderName = if (section == LibrarySection.MANGA) "Manga" else "Libros"
+        val safeSeries = seriesFolderName
+            ?.takeIf { it.isNotBlank() }
+            ?.let { ExternalDocumentBridge.sanitizeFileBaseName(it) }
+
+        val root = ensureFoliumWorkspaceCreated()
+        val targetDir = if (!safeSeries.isNullOrBlank()) {
+            File(File(root, sectionFolderName), safeSeries)
+        } else {
+            File(root, sectionFolderName)
+        }.apply { mkdirs() }
+
+        val destFile = resolveUniqueFile(targetDir, safeBase, format.extension)
+        sourceFile.inputStream().use { input ->
+            destFile.outputStream().use { output ->
+                input.copyTo(output, bufferSize = 64 * 1024)
+            }
+        }
+
+        // Mirror only this single saved file to the linked SAF Folium folder if configured
+        if (!treeUriString.isNullOrBlank()) {
+            runCatching {
+                val treeUri = Uri.parse(treeUriString)
+                val rootUri = resolvePickedSafRoot(treeUri) ?: return@runCatching
+                val sectionUri = findOrCreateSafChildDir(treeUri, rootUri, sectionFolderName) ?: return@runCatching
+                val parentUri = if (!safeSeries.isNullOrBlank()) {
+                    findOrCreateSafChildDir(treeUri, sectionUri, safeSeries) ?: sectionUri
+                } else {
+                    sectionUri
+                }
+                val existingDoc = findChildByName(treeUri, parentUri, destFile.name)
+                if (existingDoc == null) {
+                    val mime = mimeTypeForFormat(format)
+                    val targetUri = DocumentsContract.createDocument(
+                        context.contentResolver,
+                        parentUri,
+                        mime,
+                        destFile.name
+                    )
+                    if (targetUri != null) {
+                        context.contentResolver.openOutputStream(targetUri, "w")?.use { out ->
+                            destFile.inputStream().use { input ->
+                                input.copyTo(out, bufferSize = 64 * 1024)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val relPath = if (!safeSeries.isNullOrBlank()) {
+            "$sectionFolderName/$safeSeries/${destFile.name}"
+        } else {
+            "$sectionFolderName/${destFile.name}"
+        }
+        val size = destFile.length()
+        return FoliumSavedFileInfo(
+            savedFile = destFile,
+            relativePath = relPath,
+            sourceKey = buildSourceKey(relPath, size),
+            fileSize = size
+        )
+    }
+
+    private fun resolveUniqueFile(dir: File, baseName: String, extension: String): File {
+        val candidate = File(dir, "$baseName.$extension")
+        if (!candidate.exists()) return candidate
+        var counter = 2
+        while (counter < 1000) {
+            val numbered = File(dir, "${baseName}_$counter.$extension")
+            if (!numbered.exists()) return numbered
+            counter++
+        }
+        return File(dir, "${baseName}_${System.currentTimeMillis()}.$extension")
+    }
+
+    private fun mimeTypeForFormat(format: DocumentFormat): String = when (format) {
+        DocumentFormat.PDF -> "application/pdf"
+        DocumentFormat.EPUB -> "application/epub+zip"
+        DocumentFormat.CBZ -> "application/vnd.comicbook+zip"
+    }
+
     private fun scanLocalDirectory(
         dir: File,
         subPath: String,
@@ -313,6 +445,75 @@ class FoliumFolderManager(private val context: Context) {
                 null
             }
         }.getOrNull()
+    }
+
+    private fun findChildDirByName(treeUri: Uri, parentUri: Uri, targetName: String): Uri? {
+        val parentId = runCatching { DocumentsContract.getDocumentId(parentUri) }.getOrNull() ?: return null
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        return runCatching {
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR &&
+                        name.equals(targetName, ignoreCase = true)
+                    ) {
+                        val docId = if (idIdx >= 0) cursor.getString(idIdx) else null
+                        if (!docId.isNullOrBlank()) {
+                            return@use DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        }
+                    }
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun findOrCreateSafChildDir(treeUri: Uri, parentUri: Uri, targetName: String): Uri? {
+        findChildDirByName(treeUri, parentUri, targetName)?.let { return it }
+        return runCatching {
+            DocumentsContract.createDocument(
+                context.contentResolver,
+                parentUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                targetName
+            )
+        }.getOrNull()
+    }
+
+    private fun listDirectChildDirs(treeUri: Uri, parentUri: Uri): List<String> {
+        val parentId = runCatching { DocumentsContract.getDocumentId(parentUri) }.getOrNull() ?: return emptyList()
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val result = mutableListOf<String>()
+        runCatching {
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR &&
+                        name.isNotBlank() &&
+                        !name.startsWith(".")
+                    ) {
+                        result += name
+                    }
+                }
+            }
+        }
+        return result
     }
 
     private fun queryDisplayName(docUri: Uri): String? {

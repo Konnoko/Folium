@@ -1,6 +1,10 @@
 package com.example.data.local
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.data.model.AnnotationEntity
@@ -12,8 +16,12 @@ import com.example.data.model.DocumentFormat
 import com.example.data.model.LibrarySection
 import com.example.reader.CbzEngine
 import com.example.reader.EpubEngine
+import com.example.reader.ExternalDocumentBridge
+import com.example.reader.ExternalPreviewDoc
+import com.example.reader.MangaSeriesTarget
 import com.example.reader.PdfEngine
 import com.example.reader.StarterDocumentsGenerator
+import com.example.ui.library.MangaSeriesGrouper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -44,6 +52,12 @@ class FolioRepository(
 
     private val coversDir: File
         get() = File(context.filesDir, "covers").apply { mkdirs() }
+
+    private val noteCropsDir: File
+        get() = File(context.filesDir, "note_crops").apply { mkdirs() }
+
+    private val externalPreviewDir: File
+        get() = File(context.cacheDir, "external_preview").apply { mkdirs() }
 
     val booksWithCounts: Flow<List<BookWithAnnotationCount>> = dao.observeBooksWithCounts()
 
@@ -191,13 +205,26 @@ class FolioRepository(
 
     private suspend fun backfillMissingCovers() {
         val books = dao.getAllBooks()
-        books.filter { it.coverPath.isNullOrBlank() || !File(it.coverPath).exists() }.forEach { book ->
+        books.forEach { book ->
+            val existingFile = book.coverPath?.takeIf { it.isNotBlank() }?.let(::File)
+            val needsRegen = if (existingFile == null || !existingFile.exists()) {
+                true
+            } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(existingFile.absolutePath, bounds)
+                maxOf(bounds.outWidth, bounds.outHeight) < 620
+            }
+            if (!needsRegen) return@forEach
+
             val docFile = File(book.localPath)
             if (!docFile.exists()) return@forEach
-            val coverFile = File(coversDir, "cover_${book.id}_${docFile.nameWithoutExtension}.jpg")
-            val extracted = extractCover(book.documentFormat, docFile, coverFile)
+            val hqCoverFile = File(coversDir, "cover_${book.id}_${docFile.nameWithoutExtension}_hq.jpg")
+            val extracted = extractCover(book.documentFormat, docFile, hqCoverFile)
             if (extracted) {
-                dao.updateCoverPath(book.id, coverFile.absolutePath)
+                if (existingFile != null && existingFile.absolutePath != hqCoverFile.absolutePath) {
+                    runCatching { existingFile.delete() }
+                }
+                dao.updateCoverPath(book.id, hqCoverFile.absolutePath)
             }
         }
     }
@@ -212,6 +239,166 @@ class FolioRepository(
         DocumentFormat.CBZ -> CbzEngine.extractCoverThumbnail(docFile, coverFile)
     }
 
+    /**
+     * Opens ONLY the single document URI passed by another app into a temporary cache file
+     * for instant unimported reading — never inserts into Room and never scans its parent folder.
+     */
+    suspend fun prepareExternalPreview(uri: Uri): Result<ExternalPreviewDoc> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val displayName = resolveDisplayName(uri) ?: "Documento_${System.currentTimeMillis()}"
+            val mime = resolver.getType(uri).orEmpty().lowercase()
+            val format = detectSupportedFormat(displayName, mime)
+                ?: throw IllegalArgumentException("Formato no compatible. Selecciona un archivo .pdf, .epub o .cbz.")
+
+            cleanupStaleExternalPreviews()
+
+            val token = UUID.randomUUID().toString()
+            val tempFile = File(externalPreviewDir, "preview_$token.${format.extension}")
+            resolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            } ?: throw IllegalStateException("No se pudo abrir el archivo seleccionado.")
+
+            ExternalPreviewDoc(
+                token = token,
+                tempFile = tempFile,
+                displayName = displayName,
+                format = format
+            ).also { ExternalDocumentBridge.put(it) }
+        }
+    }
+
+    /**
+     * Lists existing manga series already inside Folium (Room MANGA entries + direct
+     * Folium/Manga subfolders) so an externally opened file can be attached to one of them.
+     * Never scans external download directories.
+     */
+    suspend fun getExistingMangaSeriesTargets(): List<MangaSeriesTarget> = withContext(Dispatchers.IO) {
+        val treeUri = runCatching { sanitizePersistedFolderUri() }.getOrNull()
+        val map = linkedMapOf<String, MangaSeriesTarget>()
+
+        // 1. Existing MANGA books in Room grouped by series title
+        val mangaBooks = dao.getAllBooks().filter { it.section == LibrarySection.MANGA }
+        val seriesCounts = mutableMapOf<String, Pair<String, Int>>()
+        mangaBooks.forEach { book ->
+            val parsed = MangaSeriesGrouper.parseMangaTitle(book.title)
+            val display = parsed.seriesTitle.ifBlank { book.title }.trim()
+            val key = display.lowercase()
+            if (key.isNotBlank()) {
+                val current = seriesCounts[key]
+                seriesCounts[key] = if (current == null) display to 1 else current.first to (current.second + 1)
+            }
+        }
+        seriesCounts.forEach { (key, pair) ->
+            val (displayName, count) = pair
+            map[key] = MangaSeriesTarget(
+                displayName = displayName,
+                folderName = ExternalDocumentBridge.sanitizeFileBaseName(displayName),
+                chapterCount = count
+            )
+        }
+
+        // 2. Direct subfolders inside Folium/Manga/ (and linked SAF Manga/ subfolder)
+        folderManager.listMangaFolderNames(treeUri).forEach { folderName ->
+            val key = folderName.lowercase()
+            if (!map.containsKey(key)) {
+                map[key] = MangaSeriesTarget(
+                    displayName = folderName,
+                    folderName = folderName,
+                    chapterCount = 0
+                )
+            }
+        }
+
+        map.values.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName })
+    }
+
+    /**
+     * Saves only the single externally opened preview file into the Folium folder
+     * (either as a new title or attached under an existing manga series) and imports it into Room.
+     */
+    suspend fun saveExternalDocumentToFolium(
+        previewDoc: ExternalPreviewDoc,
+        renamedBaseName: String,
+        targetSection: LibrarySection,
+        attachToSeriesName: String?
+    ): Result<BookEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(previewDoc.tempFile.exists()) { "El archivo temporal ya no está disponible." }
+
+            val cleanBaseName = ExternalDocumentBridge.sanitizeFileBaseName(renamedBaseName)
+            val cleanSeries = attachToSeriesName
+                ?.takeIf { it.isNotBlank() }
+                ?.let { ExternalDocumentBridge.sanitizeFileBaseName(it) }
+            val finalSection = if (!cleanSeries.isNullOrBlank()) LibrarySection.MANGA else targetSection
+            val treeUri = runCatching { sanitizePersistedFolderUri() }.getOrNull()
+
+            val savedInfo = folderManager.saveSingleFileToFolium(
+                sourceFile = previewDoc.tempFile,
+                renamedBaseName = cleanBaseName,
+                format = previewDoc.format,
+                section = finalSection,
+                seriesFolderName = cleanSeries,
+                treeUriString = treeUri
+            )
+
+            // Mark saved file as known so next startup auto-scan won't duplicate-import it
+            preferencesRepository.addKnownFoliumFiles(listOf(savedInfo.sourceKey))
+
+            val resolvedTitle = if (!cleanSeries.isNullOrBlank()) {
+                if (cleanBaseName.contains(cleanSeries, ignoreCase = true)) {
+                    cleanBaseName
+                } else {
+                    "$cleanSeries — $cleanBaseName"
+                }
+            } else {
+                cleanBaseName
+            }
+
+            val imported = savedInfo.savedFile.inputStream().use { stream ->
+                importFromStream(
+                    input = stream,
+                    displayName = savedInfo.savedFile.name,
+                    format = previewDoc.format,
+                    section = finalSection,
+                    overrideTitle = resolvedTitle
+                )
+            }
+
+            // Record also the imported display-name key matching Folium startup dedupe logic
+            val dupKey = "${savedInfo.relativePath.trim('/').lowercase()}|${savedInfo.fileSize}"
+            preferencesRepository.addKnownFoliumFiles(listOf(dupKey))
+
+            syncBackupToFoliumFolder()
+            imported
+        }
+    }
+
+    private fun cleanupStaleExternalPreviews() {
+        val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        runCatching {
+            externalPreviewDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.lastModified() < cutoff) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+    }
+
+    private fun detectSupportedFormat(displayName: String, mime: String): DocumentFormat? = when {
+        displayName.endsWith(".cbz", ignoreCase = true) ||
+            mime.contains("comicbook") ||
+            mime.contains("x-cbz") ->
+            DocumentFormat.CBZ
+        displayName.endsWith(".epub", ignoreCase = true) || mime.contains("epub") ->
+            DocumentFormat.EPUB
+        displayName.endsWith(".pdf", ignoreCase = true) || mime.contains("pdf") ->
+            DocumentFormat.PDF
+        else -> null
+    }
+
     suspend fun importDocument(
         uri: Uri,
         targetSection: LibrarySection? = null
@@ -221,17 +408,8 @@ class FolioRepository(
             val displayName = resolveDisplayName(uri) ?: "Documento_${System.currentTimeMillis()}"
             val mime = resolver.getType(uri).orEmpty().lowercase()
 
-            val format = when {
-                displayName.endsWith(".cbz", ignoreCase = true) ||
-                    mime.contains("comicbook") ||
-                    mime.contains("x-cbz") ->
-                    DocumentFormat.CBZ
-                displayName.endsWith(".epub", ignoreCase = true) || mime.contains("epub") ->
-                    DocumentFormat.EPUB
-                displayName.endsWith(".pdf", ignoreCase = true) || mime.contains("pdf") ->
-                    DocumentFormat.PDF
-                else -> throw IllegalArgumentException("Formato no compatible. Selecciona un archivo .pdf, .epub o .cbz.")
-            }
+            val format = detectSupportedFormat(displayName, mime)
+                ?: throw IllegalArgumentException("Formato no compatible. Selecciona un archivo .pdf, .epub o .cbz.")
 
             val resolvedSection = targetSection ?: if (format == DocumentFormat.CBZ) {
                 LibrarySection.MANGA
@@ -258,7 +436,8 @@ class FolioRepository(
         displayName: String,
         format: DocumentFormat,
         section: LibrarySection,
-        subPath: String = ""
+        subPath: String = "",
+        overrideTitle: String? = null
     ): BookEntity {
         val idPrefix = UUID.randomUUID().toString()
         val destFile = File(booksDir, "$idPrefix.${format.extension}")
@@ -281,17 +460,24 @@ class FolioRepository(
         } else {
             null
         }
-        val baseTitle = if (!seriesPrefix.isNullOrBlank() &&
-            !rawBaseTitle.contains(seriesPrefix, ignoreCase = true)
-        ) {
-            "$seriesPrefix — $rawBaseTitle"
-        } else {
-            rawBaseTitle
-        }
+        val baseTitle = overrideTitle?.takeIf { it.isNotBlank() }
+            ?: if (!seriesPrefix.isNullOrBlank() &&
+                !rawBaseTitle.contains(seriesPrefix, ignoreCase = true)
+            ) {
+                "$seriesPrefix — $rawBaseTitle"
+            } else {
+                rawBaseTitle
+            }
         val entity = when (format) {
             DocumentFormat.PDF -> {
                 val meta = PdfEngine.extractMetadata(context, destFile)
-                val resolvedTitle = if (meta.title.startsWith(destFile.nameWithoutExtension)) baseTitle else meta.title
+                val resolvedTitle = if (!overrideTitle.isNullOrBlank()) {
+                    overrideTitle
+                } else if (meta.title.startsWith(destFile.nameWithoutExtension)) {
+                    baseTitle
+                } else {
+                    meta.title
+                }
                 BookEntity(
                     title = resolvedTitle,
                     author = meta.author,
@@ -304,7 +490,13 @@ class FolioRepository(
             }
             DocumentFormat.EPUB -> {
                 val meta = EpubEngine.extractMetadata(destFile)
-                val resolvedTitle = if (meta.title.startsWith(destFile.nameWithoutExtension)) baseTitle else meta.title
+                val resolvedTitle = if (!overrideTitle.isNullOrBlank()) {
+                    overrideTitle
+                } else if (meta.title.startsWith(destFile.nameWithoutExtension)) {
+                    baseTitle
+                } else {
+                    meta.title
+                }
                 BookEntity(
                     title = resolvedTitle,
                     author = meta.author,
@@ -355,10 +547,58 @@ class FolioRepository(
         if (book.documentFormat == DocumentFormat.CBZ) {
             CbzEngine.releaseActiveZip()
         }
+        dao.getAnnotationsForBookOnce(book.id).forEach { ann ->
+            ann.imagePath?.let { runCatching { File(it).delete() } }
+        }
         runCatching { File(book.localPath).delete() }
         book.coverPath?.let { runCatching { File(it).delete() } }
         dao.deleteBookById(book.id)
         syncBackupToFoliumFolder()
+    }
+
+    suspend fun savePanelCropFile(
+        bookId: Long,
+        unitIndex: Int,
+        bitmap: Bitmap
+    ): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val w = bitmap.width.coerceAtLeast(1)
+            val h = bitmap.height.coerceAtLeast(1)
+            val maxSide = maxOf(w, h)
+            val maxDimPx = 1280
+            val scaled = if (maxSide > maxDimPx) {
+                val scale = maxDimPx.toFloat() / maxSide.toFloat()
+                val dstW = (w * scale).toInt().coerceAtLeast(1)
+                val dstH = (h * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(bitmap, dstW, dstH, true)
+            } else {
+                bitmap
+            }
+            val working = if (scaled.hasAlpha()) {
+                val opaque = Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(opaque)
+                canvas.drawColor(Color.WHITE)
+                canvas.drawBitmap(scaled, 0f, 0f, null)
+                if (scaled !== bitmap && !scaled.isRecycled) scaled.recycle()
+                opaque
+            } else {
+                scaled
+            }
+            try {
+                val destFile = File(
+                    noteCropsDir,
+                    "crop_${bookId}_${unitIndex}_${UUID.randomUUID()}.jpg"
+                )
+                FileOutputStream(destFile).use { out ->
+                    working.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                }
+                if (destFile.exists() && destFile.length() > 0L) destFile.absolutePath else null
+            } finally {
+                if (working !== bitmap && !working.isRecycled) {
+                    working.recycle()
+                }
+            }
+        }.getOrNull()
     }
 
     suspend fun addAnnotation(
@@ -367,7 +607,8 @@ class FolioRepository(
         unitLabel: String,
         selectedText: String,
         note: String,
-        toneId: String
+        toneId: String,
+        imagePath: String? = null
     ) {
         dao.insertAnnotation(
             AnnotationEntity(
@@ -376,7 +617,8 @@ class FolioRepository(
                 unitLabel = unitLabel,
                 selectedText = selectedText.trim(),
                 note = note.trim(),
-                toneId = toneId
+                toneId = toneId,
+                imagePath = imagePath
             )
         )
         syncBackupToFoliumFolder()
@@ -388,6 +630,9 @@ class FolioRepository(
     }
 
     suspend fun deleteAnnotation(annotationId: Long) {
+        dao.getAnnotationById(annotationId)?.imagePath?.let { path ->
+            runCatching { File(path).delete() }
+        }
         dao.deleteAnnotationById(annotationId)
         syncBackupToFoliumFolder()
     }

@@ -36,13 +36,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import kotlin.math.roundToInt
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppLanguage
@@ -312,9 +322,15 @@ fun LibrarySettingsSheet(
     onScanFoliumFolderNow: () -> Unit,
     onOpenTranslatorSettings: () -> Unit,
     onToggleShowReaderOcrButton: (Boolean) -> Unit,
+    customGeminiKeyMasked: String? = null,
+    onSaveCustomGeminiKey: (String) -> Boolean = { false },
+    onClearCustomGeminiKey: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val s = LocalFolioStrings.current
+    val context = LocalContext.current
+    var showCustomKeyDialog by remember { mutableStateOf(false) }
+    var showConfirmClearKeyDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -598,7 +614,231 @@ fun LibrarySettingsSheet(
                     )
                 }
             }
+
+            // Optional user-owned Gemini API key (BYOK)
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(s.customGeminiKeyTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = if (customGeminiKeyMasked != null) {
+                                s.customGeminiKeyActiveStatus(customGeminiKeyMasked)
+                            } else {
+                                s.customGeminiKeyDefaultStatus
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable { showCustomKeyDialog = true }
+                                .testTag("custom_gemini_key_button"),
+                            shape = MaterialTheme.shapes.small,
+                            color = if (customGeminiKeyMasked != null) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary,
+                            contentColor = if (customGeminiKeyMasked != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary,
+                            border = if (customGeminiKeyMasked != null) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (customGeminiKeyMasked != null) s.customGeminiKeyEdit else s.customGeminiKeyConfigure,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        if (customGeminiKeyMasked != null) {
+                            Surface(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable { showConfirmClearKeyDialog = true }
+                                    .testTag("custom_gemini_key_logout_button"),
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = s.customGeminiKeyClear,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    if (showCustomKeyDialog) {
+        var keyDraft by remember { mutableStateOf("") }
+        var showEmptyError by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showCustomKeyDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    text = s.customGeminiKeyDialogTitle,
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = s.customGeminiKeyDialogBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = keyDraft,
+                        onValueChange = {
+                            keyDraft = it
+                            showEmptyError = false
+                        },
+                        label = { Text(s.customGeminiKeyFieldLabel) },
+                        placeholder = { Text(s.customGeminiKeyFieldPlaceholder) },
+                        singleLine = true,
+                        isError = showEmptyError,
+                        supportingText = if (showEmptyError) {
+                            { Text(s.customGeminiKeyInvalidMsg) }
+                        } else null,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_gemini_key_input"),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    )
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("custom_gemini_key_link_button")
+                    ) {
+                        Text(s.customGeminiKeyGetLink)
+                    }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (customGeminiKeyMasked != null) {
+                        TextButton(
+                            onClick = {
+                                showCustomKeyDialog = false
+                                showConfirmClearKeyDialog = true
+                            },
+                            modifier = Modifier.testTag("custom_gemini_key_clear_button")
+                        ) {
+                            Text(
+                                text = s.customGeminiKeyClear,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    TextButton(onClick = { showCustomKeyDialog = false }) {
+                        Text(s.cancel)
+                    }
+                }
+            },
+            confirmButton = {
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable {
+                            if (onSaveCustomGeminiKey(keyDraft)) {
+                                showCustomKeyDialog = false
+                            } else {
+                                showEmptyError = true
+                            }
+                        }
+                        .testTag("custom_gemini_key_save_button"),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Text(
+                        text = s.save,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        )
+    }
+
+    if (showConfirmClearKeyDialog) {
+        AlertDialog(
+            onDismissRequest = { showConfirmClearKeyDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    text = s.customGeminiKeyConfirmClearTitle,
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Text(
+                    text = s.customGeminiKeyConfirmClearBody,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmClearKeyDialog = false }) {
+                    Text(s.cancel)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onClearCustomGeminiKey()
+                        showConfirmClearKeyDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_clear_gemini_key_button")
+                ) {
+                    Text(
+                        text = s.customGeminiKeyClear,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        )
     }
 }
 

@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -102,7 +104,6 @@ import com.example.data.model.ReaderPreferences
 import com.example.data.model.ReadingTheme
 import com.example.data.model.SingleTapZone
 import com.example.data.model.TapZoneConfig
-import com.example.data.model.TapZoneShape
 import com.example.data.model.TranslatorPreference
 import com.example.reader.ActiveTextSelection
 import com.example.reader.EpubBlockType
@@ -111,6 +112,7 @@ import com.example.reader.TextSelectionHelper
 import com.example.reader.TranslatorAvailability
 import com.example.reader.TranslatorTarget
 import com.example.ui.i18n.LocalFolioStrings
+import com.example.ui.library.NotePanelCaptureThumbnail
 import com.example.ui.theme.HighlightTone
 import com.example.ui.theme.NewsreaderFontFamily
 import com.example.ui.theme.ReaderAmoledBg
@@ -1082,18 +1084,22 @@ fun AnnotationsListSheet(
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
-                            Row(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .width(5.dp)
-                                        .height(92.dp)
+                                        .fillMaxHeight()
                                         .background(tone.swatch)
                                 )
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1121,6 +1127,12 @@ fun AnnotationsListSheet(
                                                 )
                                             }
                                         }
+                                    }
+                                    if (!item.imagePath.isNullOrBlank()) {
+                                        NotePanelCaptureThumbnail(
+                                            imagePath = item.imagePath,
+                                            maxHeight = 140.dp
+                                        )
                                     }
                                     Text(
                                         text = "«${item.selectedText}»",
@@ -1308,6 +1320,8 @@ fun ReaderSettingsSheet(
     onSetLineHeight: (Float) -> Unit,
     onOpenTranslatorPicker: () -> Unit,
     onToggleShowReaderOcrButton: (Boolean) -> Unit,
+    isExternalUnsaved: Boolean = false,
+    onOpenSaveExternal: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val s = LocalFolioStrings.current
@@ -1326,7 +1340,50 @@ fun ReaderSettingsSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(s.readingSettingsTitle, style = MaterialTheme.typography.titleLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = s.readingSettingsTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isExternalUnsaved) {
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("reader_settings_save_external_button")
+                            .clip(MaterialTheme.shapes.medium)
+                            .clickable(onClick = onOpenSaveExternal),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = FoliumIcons.CreateNewFolder,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = s.externalSaveButton,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
 
             if (!isCbz) {
                 // Font size controls
@@ -1498,47 +1555,49 @@ fun ReaderSettingsSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (!isExternalUnsaved) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Favorite book card row
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("reader_favorite_pill")
-                    .clip(MaterialTheme.shapes.medium)
-                    .clickable(onClick = onToggleFavorite),
-                shape = MaterialTheme.shapes.medium,
-                color = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-                contentColor = if (isFavorite) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(
-                    1.dp,
-                    if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                )
-            ) {
-                Row(
+                // Favorite book card row
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("reader_favorite_pill")
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable(onClick = onToggleFavorite),
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = if (isFavorite) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isFavorite) s.bookInFavorites else s.addBookToFavorites,
-                            style = MaterialTheme.typography.titleSmall
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
                         )
-                        if (isFavorite) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = s.removeFromFavorites,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                                text = if (isFavorite) s.bookInFavorites else s.addBookToFavorites,
+                                style = MaterialTheme.typography.titleSmall
                             )
+                            if (isFavorite) {
+                                Text(
+                                    text = s.removeFromFavorites,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                                )
+                            }
                         }
                     }
                 }
@@ -1563,10 +1622,9 @@ private enum class TapZoneTarget {
     NEXT
 }
 
-private fun tapZoneComposeShape(shape: TapZoneShape): Shape = when (shape) {
-    TapZoneShape.RECTANGLE -> RoundedCornerShape(3.dp)
-    TapZoneShape.ROUNDED -> RoundedCornerShape(14.dp)
-    TapZoneShape.PILL -> CircleShape
+private enum class TapZoneEditScope {
+    BOTH,
+    SEPARATE
 }
 
 @Composable
@@ -1595,11 +1653,11 @@ fun CustomTapZoneOverlay(
         ).forEachIndexed { idx, (zone, navAction, meta) ->
             val (enabled, onTap) = navAction
             val (tag, semanticsLabel) = meta
+            val isPrev = idx == 0
             val wDp = (maxWidth * zone.widthFraction).coerceAtLeast(24.dp)
             val hDp = (maxHeight * zone.heightFraction).coerceAtLeast(36.dp)
-            val xDp = maxWidth * zone.xFraction
+            val xDp = if (isPrev) maxWidth * zone.xFraction else -(maxWidth * zone.rightEdgeInset)
             val yDp = maxHeight * zone.yFraction
-            val composeShape = tapZoneComposeShape(zone.shape)
 
             val isInvisible = opacity <= 0.02f
             val bgColor = if (isInvisible) {
@@ -1615,13 +1673,14 @@ fun CustomTapZoneOverlay(
 
             Surface(
                 modifier = Modifier
+                    .align(if (isPrev) Alignment.TopStart else Alignment.TopEnd)
                     .offset(x = xDp, y = yDp)
                     .size(width = wDp, height = hDp)
-                    .clip(composeShape)
+                    .clip(CircleShape)
                     .testTag(tag)
                     .semantics { contentDescription = semanticsLabel }
                     .clickable(enabled = enabled, onClick = onTap),
-                shape = composeShape,
+                shape = CircleShape,
                 color = bgColor,
                 border = borderStroke
             ) {
@@ -1652,12 +1711,56 @@ fun TapZoneEditorOverlay(
 ) {
     val s = LocalFolioStrings.current
     val density = LocalDensity.current
-    var draft by remember(initialConfig) { mutableStateOf(initialConfig.clamped()) }
+    var draft by remember(initialConfig) { mutableStateOf(initialConfig.clamped().mirrored()) }
+    var editScope by remember { mutableStateOf(TapZoneEditScope.BOTH) }
     var activeTarget by remember { mutableStateOf(TapZoneTarget.NEXT) }
     val currentDraft by rememberUpdatedState(draft)
+    val currentScope by rememberUpdatedState(editScope)
 
     val opacity = ((100f - draft.transparencyPercent) / 100f).coerceIn(0f, 1f)
-    val activeZone = if (activeTarget == TapZoneTarget.PREV) draft.prevZone else draft.nextZone
+    val activeZone = if (editScope == TapZoneEditScope.BOTH || activeTarget == TapZoneTarget.NEXT) {
+        draft.nextZone
+    } else {
+        draft.prevZone
+    }
+
+    val heightSliderRange = 0.12f..0.92f
+    val widthSliderRange = 0.05f..0.32f
+    val heightPercent = (activeZone.heightFraction * 100f).roundToInt()
+    val widthPercent = (activeZone.widthFraction * 100f).roundToInt()
+
+    val updateZonesSize: (Float?, Float?) -> Unit = { newWidth, newHeight ->
+        val d = currentDraft
+        if (currentScope == TapZoneEditScope.BOTH) {
+            val w = (newWidth ?: d.prevZone.widthFraction).coerceIn(widthSliderRange)
+            val h = (newHeight ?: d.prevZone.heightFraction).coerceIn(heightSliderRange)
+            val centerY = d.prevZone.yFraction + d.prevZone.heightFraction * 0.5f
+            val sharedY = centerY - h * 0.5f
+            draft = d.mirrored(
+                widthFraction = w,
+                heightFraction = h,
+                yFraction = sharedY,
+                edgeInset = d.prevZone.xFraction
+            )
+        } else {
+            val targetZone = if (activeTarget == TapZoneTarget.PREV) d.prevZone else d.nextZone
+            val w = (newWidth ?: targetZone.widthFraction).coerceIn(widthSliderRange)
+            val h = (newHeight ?: targetZone.heightFraction).coerceIn(heightSliderRange)
+            val centerY = targetZone.yFraction + targetZone.heightFraction * 0.5f
+            val centerX = targetZone.xFraction + targetZone.widthFraction * 0.5f
+            val updated = targetZone.copy(
+                xFraction = centerX - w * 0.5f,
+                yFraction = centerY - h * 0.5f,
+                widthFraction = w,
+                heightFraction = h
+            )
+            draft = (if (activeTarget == TapZoneTarget.PREV) {
+                d.copy(prevZone = updated)
+            } else {
+                d.copy(nextZone = updated)
+            }).clamped()
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -1669,58 +1772,85 @@ fun TapZoneEditorOverlay(
         val containerWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val containerHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
-        // Render both independent zones (can extend partially outside screen edges)
+        // Render clean Pill bars without corner handles
         listOf(
             TapZoneTarget.PREV to draft.prevZone,
             TapZoneTarget.NEXT to draft.nextZone
         ).forEach { (target, zone) ->
-            val isSelected = target == activeTarget
+            val isPrev = target == TapZoneTarget.PREV
+            val isSelected = editScope == TapZoneEditScope.BOTH || target == activeTarget
             val wDp = (maxWidth * zone.widthFraction).coerceAtLeast(24.dp)
             val hDp = (maxHeight * zone.heightFraction).coerceAtLeast(36.dp)
-            val xDp = maxWidth * zone.xFraction
+            val xDp = if (isPrev) maxWidth * zone.xFraction else -(maxWidth * zone.rightEdgeInset)
             val yDp = maxHeight * zone.yFraction
-            val composeShape = tapZoneComposeShape(zone.shape)
-            val previewFillAlpha = (0.12f + 0.72f * opacity).coerceIn(0.12f, 0.88f)
-            val labelText = if (target == TapZoneTarget.PREV) s.tapZonePrevLabel else s.tapZoneNextLabel
+            val previewFillAlpha = (0.14f + 0.70f * opacity).coerceIn(0.14f, 0.86f)
+            val labelText = if (isPrev) s.tapZonePrevLabel else s.tapZoneNextLabel
 
             Surface(
                 modifier = Modifier
+                    .align(if (isPrev) Alignment.TopStart else Alignment.TopEnd)
                     .zIndex(if (isSelected) 2f else 1f)
                     .offset(x = xDp, y = yDp)
                     .size(width = wDp, height = hDp)
-                    .testTag(if (target == TapZoneTarget.PREV) "editable_tap_zone_prev" else "editable_tap_zone_next")
-                    .clickable { activeTarget = target }
+                    .clip(CircleShape)
+                    .testTag(if (isPrev) "editable_tap_zone_prev" else "editable_tap_zone_next")
+                    .clickable {
+                        if (editScope == TapZoneEditScope.SEPARATE) {
+                            activeTarget = target
+                        }
+                    }
                     .pointerInput(target, containerWidthPx, containerHeightPx) {
                         detectDragGestures(
-                            onDragStart = { activeTarget = target },
+                            onDragStart = {
+                                if (currentScope == TapZoneEditScope.SEPARATE) {
+                                    activeTarget = target
+                                }
+                            },
                             onDrag = { change, drag ->
                                 change.consume()
                                 val d = currentDraft
-                                val z = if (target == TapZoneTarget.PREV) d.prevZone else d.nextZone
-                                val updated = z.copy(
-                                    xFraction = z.xFraction + drag.x / containerWidthPx,
-                                    yFraction = z.yFraction + drag.y / containerHeightPx
-                                ).clamped()
-                                draft = if (target == TapZoneTarget.PREV) {
-                                    d.copy(prevZone = updated)
+                                val dx = drag.x / containerWidthPx
+                                val dy = drag.y / containerHeightPx
+                                if (currentScope == TapZoneEditScope.BOTH) {
+                                    val newEdge = if (isPrev) {
+                                        d.prevZone.xFraction + dx
+                                    } else {
+                                        d.nextZone.rightEdgeInset - dx
+                                    }
+                                    val sharedY = d.prevZone.yFraction + dy
+                                    draft = d.mirrored(
+                                        widthFraction = d.prevZone.widthFraction,
+                                        heightFraction = d.prevZone.heightFraction,
+                                        yFraction = sharedY,
+                                        edgeInset = newEdge
+                                    )
                                 } else {
-                                    d.copy(nextZone = updated)
+                                    val z = if (target == TapZoneTarget.PREV) d.prevZone else d.nextZone
+                                    val updated = z.copy(
+                                        xFraction = z.xFraction + dx,
+                                        yFraction = z.yFraction + dy
+                                    )
+                                    draft = (if (target == TapZoneTarget.PREV) {
+                                        d.copy(prevZone = updated)
+                                    } else {
+                                        d.copy(nextZone = updated)
+                                    }).clamped()
                                 }
                             }
                         )
                     },
-                shape = composeShape,
+                shape = CircleShape,
                 color = if (isSelected) {
                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = previewFillAlpha)
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainer.copy(alpha = (previewFillAlpha * 0.85f).coerceAtLeast(0.10f))
+                    MaterialTheme.colorScheme.surfaceContainer.copy(alpha = (previewFillAlpha * 0.8f).coerceAtLeast(0.10f))
                 },
                 border = BorderStroke(
                     width = if (isSelected) 2.dp else 1.2.dp,
                     color = if (isSelected) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                     }
                 )
             ) {
@@ -1728,100 +1858,21 @@ fun TapZoneEditorOverlay(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (target == TapZoneTarget.PREV) {
-                                Icons.AutoMirrored.Outlined.KeyboardArrowLeft
-                            } else {
-                                Icons.AutoMirrored.Outlined.KeyboardArrowRight
-                            },
-                            contentDescription = labelText,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        if (wDp >= 56.dp) {
-                            Text(
-                                text = labelText,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = if (target == TapZoneTarget.PREV) {
+                            Icons.AutoMirrored.Outlined.KeyboardArrowLeft
+                        } else {
+                            Icons.AutoMirrored.Outlined.KeyboardArrowRight
+                        },
+                        contentDescription = labelText,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
 
-        // Resize handles for the active zone, clamped inside container so always grabbable
-        val activeWDp = (maxWidth * activeZone.widthFraction).coerceAtLeast(24.dp)
-        val activeHDp = (maxHeight * activeZone.heightFraction).coerceAtLeast(36.dp)
-        val activeXDp = maxWidth * activeZone.xFraction
-        val activeYDp = maxHeight * activeZone.yFraction
-
-        val topLeftHandleX = (activeXDp - 24.dp).coerceIn(0.dp, (maxWidth - 48.dp).coerceAtLeast(0.dp))
-        val topLeftHandleY = (activeYDp - 24.dp).coerceIn(0.dp, (maxHeight - 48.dp).coerceAtLeast(0.dp))
-        TapZoneResizeKnob(
-            modifier = Modifier
-                .zIndex(4f)
-                .offset(x = topLeftHandleX, y = topLeftHandleY)
-                .testTag("tap_zone_resize_top_left")
-                .pointerInput(activeTarget, containerWidthPx, containerHeightPx) {
-                    detectDragGestures { change, drag ->
-                        change.consume()
-                        val d = currentDraft
-                        val z = if (activeTarget == TapZoneTarget.PREV) d.prevZone else d.nextZone
-                        val rightEdge = z.xFraction + z.widthFraction
-                        val bottomEdge = z.yFraction + z.heightFraction
-                        val rawX = z.xFraction + drag.x / containerWidthPx
-                        val rawY = z.yFraction + drag.y / containerHeightPx
-                        val nextW = (rightEdge - rawX).coerceIn(0.05f, 0.92f)
-                        val nextH = (bottomEdge - rawY).coerceIn(0.06f, 0.92f)
-                        val updated = z.copy(
-                            xFraction = rightEdge - nextW,
-                            yFraction = bottomEdge - nextH,
-                            widthFraction = nextW,
-                            heightFraction = nextH
-                        ).clamped()
-                        draft = if (activeTarget == TapZoneTarget.PREV) {
-                            d.copy(prevZone = updated)
-                        } else {
-                            d.copy(nextZone = updated)
-                        }
-                    }
-                }
-        )
-
-        val bottomRightHandleX = (activeXDp + activeWDp - 24.dp).coerceIn(0.dp, (maxWidth - 48.dp).coerceAtLeast(0.dp))
-        val bottomRightHandleY = (activeYDp + activeHDp - 24.dp).coerceIn(0.dp, (maxHeight - 48.dp).coerceAtLeast(0.dp))
-        TapZoneResizeKnob(
-            modifier = Modifier
-                .zIndex(4f)
-                .offset(x = bottomRightHandleX, y = bottomRightHandleY)
-                .testTag("tap_zone_resize_bottom_right")
-                .pointerInput(activeTarget, containerWidthPx, containerHeightPx) {
-                    detectDragGestures { change, drag ->
-                        change.consume()
-                        val d = currentDraft
-                        val z = if (activeTarget == TapZoneTarget.PREV) d.prevZone else d.nextZone
-                        val updated = z.copy(
-                            widthFraction = (z.widthFraction + drag.x / containerWidthPx).coerceIn(0.05f, 0.92f),
-                            heightFraction = (z.heightFraction + drag.y / containerHeightPx).coerceIn(0.06f, 0.92f)
-                        ).clamped()
-                        draft = if (activeTarget == TapZoneTarget.PREV) {
-                            d.copy(prevZone = updated)
-                        } else {
-                            d.copy(nextZone = updated)
-                        }
-                    }
-                }
-        )
-
-        // Centered compact control panel (leaves left/right edge tap strips free to drag)
+        // Centered compact control panel (leaves both edge pills free to drag)
         Surface(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -1859,24 +1910,29 @@ fun TapZoneEditorOverlay(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                // Active slider/zone selector (Prev vs Next)
+                // Scope toggle: Both sides first, then Separate
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        TapZoneTarget.PREV to s.tapZonePrevLabel,
-                        TapZoneTarget.NEXT to s.tapZoneNextLabel
-                    ).forEach { (target, label) ->
-                        val selected = target == activeTarget
+                        TapZoneEditScope.BOTH to s.tapZoneBothLabel,
+                        TapZoneEditScope.SEPARATE to s.tapZoneSeparateLabel
+                    ).forEach { (scope, label) ->
+                        val selected = scope == editScope
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
-                                .testTag("editor_select_${target.name.lowercase()}")
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable { activeTarget = target },
-                            shape = MaterialTheme.shapes.small,
+                                .testTag("editor_scope_${scope.name.lowercase()}")
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (scope == TapZoneEditScope.BOTH && editScope != TapZoneEditScope.BOTH) {
+                                        draft = currentDraft.mirrored()
+                                    }
+                                    editScope = scope
+                                },
+                            shape = CircleShape,
                             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
                             contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                             border = BorderStroke(
@@ -1891,7 +1947,7 @@ fun TapZoneEditorOverlay(
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1900,53 +1956,42 @@ fun TapZoneEditorOverlay(
                     }
                 }
 
-                // Shape picker for active zone
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = s.tapZoneShapeLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                // Side selector visible only when customizing separately
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = editScope == TapZoneEditScope.SEPARATE
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        TapZoneShape.entries.forEach { shapeOption ->
-                            val isShapeSelected = activeZone.shape == shapeOption
-                            val shapeLabel = when (shapeOption) {
-                                TapZoneShape.RECTANGLE -> s.tapZoneShapeRectangle
-                                TapZoneShape.ROUNDED -> s.tapZoneShapeRounded
-                                TapZoneShape.PILL -> s.tapZoneShapePill
-                            }
+                        listOf(
+                            TapZoneTarget.PREV to s.tapZonePrevLabel,
+                            TapZoneTarget.NEXT to s.tapZoneNextLabel
+                        ).forEach { (target, label) ->
+                            val selected = target == activeTarget
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
                                     .minimumInteractiveComponentSize()
-                                    .testTag("tap_zone_shape_${shapeOption.id}")
+                                    .testTag("editor_select_${target.name.lowercase()}")
                                     .clip(MaterialTheme.shapes.small)
-                                    .clickable {
-                                        val updated = activeZone.copy(shape = shapeOption)
-                                        draft = if (activeTarget == TapZoneTarget.PREV) {
-                                            draft.copy(prevZone = updated)
-                                        } else {
-                                            draft.copy(nextZone = updated)
-                                        }
-                                    },
+                                    .clickable { activeTarget = target },
                                 shape = MaterialTheme.shapes.small,
-                                color = if (isShapeSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-                                contentColor = if (isShapeSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isShapeSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                                 )
                             ) {
                                 Box(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = shapeLabel,
-                                        style = MaterialTheme.typography.labelSmall,
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1956,8 +2001,52 @@ fun TapZoneEditorOverlay(
                     }
                 }
 
-                // Transparency slider (0% opaque - 100% transparent, default 100%)
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // Length (height) slider
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Text(
+                        text = s.tapZoneHeightLabel(heightPercent),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Slider(
+                        value = activeZone.heightFraction.coerceIn(heightSliderRange),
+                        onValueChange = { h -> updateZonesSize(null, h) },
+                        valueRange = heightSliderRange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("editor_tap_zone_height_slider"),
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    )
+                }
+
+                // Width slider
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Text(
+                        text = s.tapZoneWidthLabel(widthPercent),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Slider(
+                        value = activeZone.widthFraction.coerceIn(widthSliderRange),
+                        onValueChange = { w -> updateZonesSize(w, null) },
+                        valueRange = widthSliderRange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("editor_tap_zone_width_slider"),
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    )
+                }
+
+                // Transparency slider underneath size controls
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                     Text(
                         text = s.tapZoneTransparencyLabel(draft.transparencyPercent.roundToInt()),
                         style = MaterialTheme.typography.labelMedium,
@@ -2009,30 +2098,6 @@ fun TapZoneEditorOverlay(
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TapZoneResizeKnob(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier.size(48.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            modifier = Modifier.size(22.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary,
-            border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onPrimary)
-                )
             }
         }
     }

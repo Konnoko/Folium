@@ -119,7 +119,11 @@ object PdfEngine {
                     if (renderer.pageCount == 0) return@use null
                     renderer.openPage(0).use { page ->
                         val aspect = page.height.toFloat() / page.width.toFloat().coerceAtLeast(1f)
-                        val width = 420
+                        val width = if (aspect > 1.5f) {
+                            (1140f / aspect).toInt().coerceAtLeast(1)
+                        } else {
+                            760
+                        }
                         val height = (width * aspect).toInt().coerceAtLeast(1)
                         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                         Canvas(bmp).drawColor(Color.WHITE)
@@ -131,7 +135,7 @@ object PdfEngine {
 
             targetCoverFile.parentFile?.mkdirs()
             java.io.FileOutputStream(targetCoverFile).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
             }
             bitmap.recycle()
             targetCoverFile.exists() && targetCoverFile.length() > 0L

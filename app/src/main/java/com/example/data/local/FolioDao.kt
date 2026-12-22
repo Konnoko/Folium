@@ -93,6 +93,9 @@ interface FolioDao {
     @Update
     suspend fun updateAnnotation(annotation: AnnotationEntity)
 
+    @Query("SELECT * FROM annotations WHERE id = :annotationId LIMIT 1")
+    suspend fun getAnnotationById(annotationId: Long): AnnotationEntity?
+
     @Query("DELETE FROM annotations WHERE id = :annotationId")
     suspend fun deleteAnnotationById(annotationId: Long)
 }

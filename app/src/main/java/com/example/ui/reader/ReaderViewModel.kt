@@ -13,6 +13,7 @@ import com.example.data.model.AnnotationEntity
 import com.example.data.model.AppLanguage
 import com.example.data.model.BookEntity
 import com.example.data.model.DocumentFormat
+import com.example.data.model.LibrarySection
 import com.example.data.model.ReaderPreferences
 import com.example.data.model.ReadingTheme
 import com.example.data.model.TapZoneConfig
@@ -21,6 +22,9 @@ import com.example.reader.ActiveTextSelection
 import com.example.reader.CbzEngine
 import com.example.reader.EpubBook
 import com.example.reader.EpubEngine
+import com.example.reader.ExternalDocumentBridge
+import com.example.reader.ExternalPreviewDoc
+import com.example.reader.MangaSeriesTarget
 import com.example.reader.PdfEngine
 import com.example.reader.SelectionGranularity
 import com.example.reader.TextSelectionHelper
@@ -61,7 +65,13 @@ data class ReaderUiState(
     val editingAnnotation: AnnotationEntity? = null,
     val showAnnotationEditor: Boolean = false,
     val draftAnnotationText: String = "",
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    // External unimported preview state
+    val isExternalUnsaved: Boolean = false,
+    val externalDisplayBaseName: String = "",
+    val externalFormat: DocumentFormat? = null,
+    val existingMangaTargets: List<MangaSeriesTarget> = emptyList(),
+    val isSavingExternal: Boolean = false
 )
 
 class ReaderViewModel(
@@ -69,7 +79,8 @@ class ReaderViewModel(
     private val bookId: Long,
     private val repository: FolioRepository,
     private val preferencesRepository: PreferencesRepository,
-    private val initialUnit: Int = -1
+    private val initialUnit: Int = -1,
+    private val externalToken: String? = null
 ) : AndroidViewModel(application) {
 
     private val _state = MutableStateFlow(ReaderUiState())
@@ -79,38 +90,78 @@ class ReaderViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ReaderPreferences())
 
     private var documentLoaded = false
+    private var activeExternalDoc: ExternalPreviewDoc? = null
+    private var externalWasPromoted = false
     private var pageRenderJob: Job? = null
     private val pdfTextCache = mutableMapOf<Int, List<String>>()
 
+    private val isExternalPreview: Boolean
+        get() = !externalToken.isNullOrBlank() && bookId < 0L
+
     init {
-        viewModelScope.launch {
-            combine(
-                repository.observeBook(bookId),
-                repository.observeAnnotationsForBook(bookId)
-            ) { book, annotations -> book to annotations }
-                .collect { (book, annotations) ->
-                    if (book == null) {
+        if (isExternalPreview) {
+            val preview = ExternalDocumentBridge.get(externalToken!!)
+            if (preview == null) {
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    errorMessage = "El archivo externo ya no está disponible."
+                )
+            } else {
+                activeExternalDoc = preview
+                val baseName = ExternalDocumentBridge.cleanDisplayBaseName(preview.displayName, preview.format)
+                val tempBook = BookEntity(
+                    id = -1L,
+                    title = baseName,
+                    author = if (preview.format == DocumentFormat.CBZ) "Archivo CBZ" else "Vista externa",
+                    format = preview.format.name,
+                    librarySection = if (preview.format == DocumentFormat.CBZ) {
+                        LibrarySection.MANGA.id
+                    } else {
+                        LibrarySection.BOOKS.id
+                    },
+                    localPath = preview.tempFile.absolutePath,
+                    totalUnits = 1,
+                    currentUnit = 0
+                )
+                _state.value = _state.value.copy(
+                    book = tempBook,
+                    isExternalUnsaved = true,
+                    externalDisplayBaseName = baseName,
+                    externalFormat = preview.format
+                )
+                documentLoaded = true
+                loadDocumentContent(tempBook, isTemporary = true)
+            }
+        } else {
+            viewModelScope.launch {
+                combine(
+                    repository.observeBook(bookId),
+                    repository.observeAnnotationsForBook(bookId)
+                ) { book, annotations -> book to annotations }
+                    .collect { (book, annotations) ->
+                        if (book == null) {
+                            _state.value = _state.value.copy(
+                                isLoading = false,
+                                errorMessage = "No se encontró el documento."
+                            )
+                            return@collect
+                        }
+
                         _state.value = _state.value.copy(
-                            isLoading = false,
-                            errorMessage = "No se encontró el documento."
+                            book = book,
+                            annotations = annotations
                         )
-                        return@collect
-                    }
 
-                    _state.value = _state.value.copy(
-                        book = book,
-                        annotations = annotations
-                    )
-
-                    if (!documentLoaded) {
-                        documentLoaded = true
-                        loadDocumentContent(book)
+                        if (!documentLoaded) {
+                            documentLoaded = true
+                            loadDocumentContent(book, isTemporary = false)
+                        }
                     }
-                }
+            }
         }
     }
 
-    private fun loadDocumentContent(book: BookEntity) {
+    private fun loadDocumentContent(book: BookEntity, isTemporary: Boolean) {
         viewModelScope.launch {
             val file = File(book.localPath)
             if (!file.exists()) {
@@ -128,7 +179,7 @@ class ReaderViewModel(
                             val total = epub.chapters.size.coerceAtLeast(1)
                             val target = if (initialUnit >= 0) initialUnit else book.currentUnit
                             val safeIndex = target.coerceIn(0, total - 1)
-                            if (total != book.totalUnits) {
+                            if (!isTemporary && total != book.totalUnits) {
                                 repository.updateBookTotalUnits(book.id, total)
                             }
                             _state.value = _state.value.copy(
@@ -138,7 +189,9 @@ class ReaderViewModel(
                                 totalUnits = total,
                                 errorMessage = null
                             )
-                            repository.updateBookProgress(book.id, safeIndex)
+                            if (!isTemporary) {
+                                repository.updateBookProgress(book.id, safeIndex)
+                            }
                         }
                         .onFailure { err ->
                             _state.value = _state.value.copy(
@@ -153,7 +206,7 @@ class ReaderViewModel(
                             val total = meta.pageCount.coerceAtLeast(1)
                             val target = if (initialUnit >= 0) initialUnit else book.currentUnit
                             val safePage = target.coerceIn(0, total - 1)
-                            if (total != book.totalUnits) {
+                            if (!isTemporary && total != book.totalUnits) {
                                 repository.updateBookTotalUnits(book.id, total)
                             }
                             _state.value = _state.value.copy(
@@ -163,7 +216,9 @@ class ReaderViewModel(
                                 errorMessage = null
                             )
                             loadPdfPage(file, safePage)
-                            repository.updateBookProgress(book.id, safePage)
+                            if (!isTemporary) {
+                                repository.updateBookProgress(book.id, safePage)
+                            }
                         }
                         .onFailure { err ->
                             _state.value = _state.value.copy(
@@ -178,7 +233,7 @@ class ReaderViewModel(
                             val total = meta.pageCount.coerceAtLeast(1)
                             val target = if (initialUnit >= 0) initialUnit else book.currentUnit
                             val safePage = target.coerceIn(0, total - 1)
-                            if (total != book.totalUnits) {
+                            if (!isTemporary && total != book.totalUnits) {
                                 repository.updateBookTotalUnits(book.id, total)
                             }
                             _state.value = _state.value.copy(
@@ -188,7 +243,9 @@ class ReaderViewModel(
                                 errorMessage = null
                             )
                             loadCbzPage(file, safePage)
-                            repository.updateBookProgress(book.id, safePage)
+                            if (!isTemporary) {
+                                repository.updateBookProgress(book.id, safePage)
+                            }
                         }
                         .onFailure { err ->
                             _state.value = _state.value.copy(
@@ -266,8 +323,10 @@ class ReaderViewModel(
             currentUnit = clamped,
             activeSelection = null
         )
-        viewModelScope.launch {
-            repository.updateBookProgress(book.id, clamped)
+        if (!isExternalPreview) {
+            viewModelScope.launch {
+                repository.updateBookProgress(book.id, clamped)
+            }
         }
         when (book.documentFormat) {
             DocumentFormat.PDF -> loadPdfPage(File(book.localPath), clamped)
@@ -444,6 +503,7 @@ class ReaderViewModel(
     fun saveAnnotation(selectedText: String, note: String, toneId: String) {
         val current = _state.value
         val book = current.book ?: return
+        if (current.isExternalUnsaved || book.id < 0L) return
         viewModelScope.launch {
             val editing = current.editingAnnotation
             if (editing != null) {
@@ -484,6 +544,35 @@ class ReaderViewModel(
         }
     }
 
+    suspend fun saveTranslatedPanelFavorite(
+        unitIndex: Int,
+        panelBitmap: Bitmap,
+        translatedText: String,
+        note: String = "",
+        toneId: String = "sage"
+    ): Boolean {
+        val book = _state.value.book ?: return false
+        if (_state.value.isExternalUnsaved || book.id < 0L) return false
+        val cleanText = translatedText.trim()
+        if (cleanText.isEmpty()) return false
+        val cropPath = repository.savePanelCropFile(book.id, unitIndex, panelBitmap) ?: return false
+        val unitLabel = if (book.documentFormat == DocumentFormat.EPUB) {
+            "Cap. ${unitIndex + 1}"
+        } else {
+            "Pág. ${unitIndex + 1}"
+        }
+        repository.addAnnotation(
+            bookId = book.id,
+            unitIndex = unitIndex,
+            unitLabel = unitLabel,
+            selectedText = cleanText,
+            note = note,
+            toneId = toneId,
+            imagePath = cropPath
+        )
+        return true
+    }
+
     fun currentUnitLabel(): String {
         val state = _state.value
         val book = state.book ?: return ""
@@ -501,8 +590,65 @@ class ReaderViewModel(
 
     fun toggleFavorite() {
         val book = _state.value.book ?: return
+        if (_state.value.isExternalUnsaved || book.id < 0L) return
         viewModelScope.launch {
             repository.toggleFavorite(book.id, !book.isFavorite)
+        }
+    }
+
+    fun loadExistingMangaTargets() {
+        viewModelScope.launch {
+            val targets = repository.getExistingMangaSeriesTargets()
+            _state.value = _state.value.copy(existingMangaTargets = targets)
+        }
+    }
+
+    fun saveExternalToLibrary(
+        renamedBaseName: String,
+        section: LibrarySection,
+        attachToSeriesName: String?,
+        onSaved: (Long, Int) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val preview = activeExternalDoc ?: run {
+            onError("El archivo externo ya no está disponible.")
+            return
+        }
+        if (_state.value.isSavingExternal) return
+
+        val resumeUnit = _state.value.currentUnit
+        _state.value = _state.value.copy(isSavingExternal = true)
+        viewModelScope.launch {
+            val result = repository.saveExternalDocumentToFolium(
+                previewDoc = preview,
+                renamedBaseName = renamedBaseName,
+                targetSection = section,
+                attachToSeriesName = attachToSeriesName
+            )
+            result.onSuccess { savedBook ->
+                runCatching { repository.updateBookProgress(savedBook.id, resumeUnit) }
+                externalWasPromoted = true
+                externalToken?.let { ExternalDocumentBridge.remove(it) }
+                runCatching { preview.tempFile.delete() }
+                _state.value = _state.value.copy(
+                    isSavingExternal = false,
+                    isExternalUnsaved = false
+                )
+                onSaved(savedBook.id, resumeUnit)
+            }.onFailure { err ->
+                _state.value = _state.value.copy(isSavingExternal = false)
+                onError(err.message ?: "No se pudo guardar el archivo en Folium.")
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        if (isExternalPreview && !externalWasPromoted) {
+            externalToken?.let { ExternalDocumentBridge.remove(it) }
+            activeExternalDoc?.tempFile?.let { file ->
+                runCatching { file.delete() }
+            }
         }
     }
 
@@ -640,14 +786,15 @@ class ReaderViewModel(
     class Factory(
         private val application: Application,
         private val bookId: Long,
-        private val initialUnit: Int = -1
+        private val initialUnit: Int = -1,
+        private val externalToken: String? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             val db = FolioDatabase.getInstance(application)
             val prefs = PreferencesRepository(application)
             val repo = FolioRepository(application, db.folioDao(), prefs)
-            return ReaderViewModel(application, bookId, repo, prefs, initialUnit) as T
+            return ReaderViewModel(application, bookId, repo, prefs, initialUnit, externalToken) as T
         }
     }
 }

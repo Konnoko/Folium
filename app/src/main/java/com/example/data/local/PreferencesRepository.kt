@@ -17,7 +17,6 @@ import com.example.data.model.ReaderPreferences
 import com.example.data.model.ReadingTheme
 import com.example.data.model.SingleTapZone
 import com.example.data.model.TapZoneConfig
-import com.example.data.model.TapZoneShape
 import com.example.data.model.TranslatorPreference
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.emptyPreferences
@@ -51,12 +50,10 @@ class PreferencesRepository(private val context: Context) {
         val PREV_ZONE_Y = floatPreferencesKey("prev_zone_y")
         val PREV_ZONE_W = floatPreferencesKey("prev_zone_w")
         val PREV_ZONE_H = floatPreferencesKey("prev_zone_h")
-        val PREV_ZONE_SHAPE = stringPreferencesKey("prev_zone_shape")
         val NEXT_ZONE_X = floatPreferencesKey("next_zone_x")
         val NEXT_ZONE_Y = floatPreferencesKey("next_zone_y")
         val NEXT_ZONE_W = floatPreferencesKey("next_zone_w")
         val NEXT_ZONE_H = floatPreferencesKey("next_zone_h")
-        val NEXT_ZONE_SHAPE = stringPreferencesKey("next_zone_shape")
         val TAP_ZONE_TRANSPARENCY = floatPreferencesKey("tap_zone_transparency")
         val AUTO_SCAN_FOLIUM_FOLDER = booleanPreferencesKey("auto_scan_folium_folder")
         val FOLIUM_FOLDER_URI = stringPreferencesKey("folium_folder_uri")
@@ -96,15 +93,13 @@ class PreferencesRepository(private val context: Context) {
                     xFraction = prefs[Keys.PREV_ZONE_X] ?: TapZoneConfig.defaultPrevZone().xFraction,
                     yFraction = prefs[Keys.PREV_ZONE_Y] ?: TapZoneConfig.defaultPrevZone().yFraction,
                     widthFraction = prefs[Keys.PREV_ZONE_W] ?: TapZoneConfig.defaultPrevZone().widthFraction,
-                    heightFraction = prefs[Keys.PREV_ZONE_H] ?: TapZoneConfig.defaultPrevZone().heightFraction,
-                    shape = TapZoneShape.fromId(prefs[Keys.PREV_ZONE_SHAPE] ?: TapZoneShape.RECTANGLE.id)
+                    heightFraction = prefs[Keys.PREV_ZONE_H] ?: TapZoneConfig.defaultPrevZone().heightFraction
                 ),
                 nextZone = SingleTapZone(
                     xFraction = prefs[Keys.NEXT_ZONE_X] ?: TapZoneConfig.defaultNextZone().xFraction,
                     yFraction = prefs[Keys.NEXT_ZONE_Y] ?: TapZoneConfig.defaultNextZone().yFraction,
                     widthFraction = prefs[Keys.NEXT_ZONE_W] ?: TapZoneConfig.defaultNextZone().widthFraction,
-                    heightFraction = prefs[Keys.NEXT_ZONE_H] ?: TapZoneConfig.defaultNextZone().heightFraction,
-                    shape = TapZoneShape.fromId(prefs[Keys.NEXT_ZONE_SHAPE] ?: TapZoneShape.RECTANGLE.id)
+                    heightFraction = prefs[Keys.NEXT_ZONE_H] ?: TapZoneConfig.defaultNextZone().heightFraction
                 ),
                 transparencyPercent = prefs[Keys.TAP_ZONE_TRANSPARENCY] ?: 100f
             ).clamped(),
@@ -225,13 +220,11 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.PREV_ZONE_Y] = safe.prevZone.yFraction
             it[Keys.PREV_ZONE_W] = safe.prevZone.widthFraction
             it[Keys.PREV_ZONE_H] = safe.prevZone.heightFraction
-            it[Keys.PREV_ZONE_SHAPE] = safe.prevZone.shape.id
 
             it[Keys.NEXT_ZONE_X] = safe.nextZone.xFraction
             it[Keys.NEXT_ZONE_Y] = safe.nextZone.yFraction
             it[Keys.NEXT_ZONE_W] = safe.nextZone.widthFraction
             it[Keys.NEXT_ZONE_H] = safe.nextZone.heightFraction
-            it[Keys.NEXT_ZONE_SHAPE] = safe.nextZone.shape.id
 
             it[Keys.TAP_ZONE_TRANSPARENCY] = safe.transparencyPercent
         }

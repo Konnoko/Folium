@@ -89,6 +89,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -699,6 +700,9 @@ fun LibraryScreen(
         val foliumPath = remember(prefs.foliumFolderUri, showSettingsSheet) {
             viewModel.foliumFolderDisplayPath(prefs.foliumFolderUri)
         }
+        var customKeyMasked by remember(showSettingsSheet) {
+            mutableStateOf(com.example.data.local.UserGeminiKeyStore.maskedKey(context))
+        }
         LibrarySettingsSheet(
             preferences = prefs,
             availability = availability,
@@ -727,6 +731,20 @@ fun LibraryScreen(
                 showTranslatorSheet = true
             },
             onToggleShowReaderOcrButton = viewModel::setShowReaderOcrButton,
+            customGeminiKeyMasked = customKeyMasked,
+            onSaveCustomGeminiKey = { rawKey ->
+                val ok = com.example.data.local.UserGeminiKeyStore.saveKey(context, rawKey)
+                if (ok) {
+                    customKeyMasked = com.example.data.local.UserGeminiKeyStore.maskedKey(context)
+                    viewModel.showStatus(s.customGeminiKeySavedMsg)
+                }
+                ok
+            },
+            onClearCustomGeminiKey = {
+                com.example.data.local.UserGeminiKeyStore.clearKey(context)
+                customKeyMasked = null
+                viewModel.showStatus(s.customGeminiKeyClearedMsg)
+            },
             onDismiss = { showSettingsSheet = false }
         )
     }
@@ -777,11 +795,11 @@ fun LibraryScreen(
     }
 }
 
-private object CoverBitmapCache {
+internal object CoverBitmapCache {
     private val maxKb: Int = minOf(
-        (Runtime.getRuntime().maxMemory() / 1024L).toInt() / 16,
-        12 * 1024
-    ).coerceAtLeast(2 * 1024)
+        (Runtime.getRuntime().maxMemory() / 1024L).toInt() / 12,
+        18 * 1024
+    ).coerceAtLeast(3 * 1024)
 
     private val cache = object : android.util.LruCache<String, Bitmap>(maxKb) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
@@ -789,7 +807,7 @@ private object CoverBitmapCache {
 
     fun get(path: String): Bitmap? = cache.get(path)?.takeIf { !it.isRecycled }
 
-    fun decodeAndCache(path: String, maxDimPx: Int = 360): Bitmap? {
+    fun decodeAndCache(path: String, maxDimPx: Int = 960): Bitmap? {
         get(path)?.let { return it }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
@@ -797,12 +815,12 @@ private object CoverBitmapCache {
         val h = bounds.outHeight
         if (w <= 0 || h <= 0) return null
         var sample = 1
-        while ((w / sample) > maxDimPx || (h / sample) > maxDimPx) {
+        while (maxOf(w, h) / (sample * 2) >= maxDimPx) {
             sample *= 2
         }
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.RGB_565
+            inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val bmp = BitmapFactory.decodeFile(path, opts) ?: return null
         cache.put(path, bmp)
@@ -842,6 +860,7 @@ internal fun BookCoverThumbnail(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
@@ -866,6 +885,46 @@ internal fun BookCoverThumbnail(
                     modifier = Modifier.align(Alignment.BottomStart)
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun NotePanelCaptureThumbnail(
+    imagePath: String,
+    modifier: Modifier = Modifier,
+    maxHeight: androidx.compose.ui.unit.Dp = 180.dp
+) {
+    val s = LocalFolioStrings.current
+    val cached = remember(imagePath) { CoverBitmapCache.get(imagePath) }
+    val captureBitmap by produceState<Bitmap?>(initialValue = cached, key1 = imagePath) {
+        value = cached ?: withContext(Dispatchers.IO) {
+            runCatching { CoverBitmapCache.decodeAndCache(imagePath, maxDimPx = 960) }.getOrNull()
+        }
+    }
+
+    val bmp = captureBitmap ?: return
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = s.favoriteCropContentDesc,
+                contentScale = ContentScale.Fit,
+                filterQuality = FilterQuality.High,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp, max = maxHeight)
+            )
         }
     }
 }
@@ -916,8 +975,8 @@ private fun MatteBookListCard(
                 title = book.title,
                 formatLabel = book.documentFormat.label,
                 modifier = Modifier
-                    .width(68.dp)
-                    .height(104.dp)
+                    .width(74.dp)
+                    .height(108.dp)
             )
 
             Column(
@@ -1066,7 +1125,7 @@ private fun MatteBookGridCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(282.dp)
+            .height(328.dp)
             .testTag("book_card_${book.id}")
             .clip(MaterialTheme.shapes.medium)
             .clickable(onClick = onClick),
@@ -1077,25 +1136,28 @@ private fun MatteBookGridCard(
         shadowElevation = 0.dp
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Cover header area with format badge + favorite toggle
+            // Centered portrait cover preview area with format badge + favorite toggle
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(132.dp)
+                    .height(198.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f))
             ) {
                 BookCoverThumbnail(
                     coverPath = book.coverPath,
                     title = book.title,
                     formatLabel = book.documentFormat.label,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 10.dp, end = 10.dp, top = 10.dp)
+                        .align(Alignment.Center)
+                        .padding(top = 6.dp, bottom = 2.dp)
+                        .width(118.dp)
+                        .height(170.dp)
                 )
 
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 16.dp, top = 16.dp),
+                        .padding(start = 10.dp, top = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -1131,7 +1193,7 @@ private fun MatteBookGridCard(
                     onClick = onToggleFavorite,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 6.dp, end = 6.dp)
+                        .padding(top = 2.dp, end = 2.dp)
                         .testTag("favorite_book_${book.id}")
                 ) {
                     Surface(
@@ -1357,6 +1419,13 @@ private fun MatteLibraryNoteCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     MatteFormatBadge(label = book.documentFormat.label)
+                }
+
+                if (!ann.imagePath.isNullOrBlank()) {
+                    NotePanelCaptureThumbnail(
+                        imagePath = ann.imagePath,
+                        modifier = Modifier.testTag("library_note_capture_${ann.id}")
+                    )
                 }
 
                 if (ann.selectedText.isNotBlank()) {

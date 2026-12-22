@@ -99,17 +99,43 @@ object EpubEngine {
                 val h = bounds.outHeight
                 if (w <= 0 || h <= 0) return@use null
 
+                val maxDimPx = 900
                 var sample = 1
-                while ((w / sample) > 480 || (h / sample) > 480) {
+                while (maxOf(w, h) / (sample * 2) >= maxDimPx) {
                     sample *= 2
                 }
-                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                zip.getInputStream(entry).use { BitmapFactory.decodeStream(it, null, opts) }
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                val decoded = zip.getInputStream(entry).use { BitmapFactory.decodeStream(it, null, opts) }
+                    ?: return@use null
+                val maxSide = maxOf(decoded.width, decoded.height)
+                val scaled = if (maxSide > maxDimPx) {
+                    val scale = maxDimPx.toFloat() / maxSide.toFloat()
+                    val dstW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                    val dstH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(decoded, dstW, dstH, true).also {
+                        if (it !== decoded && !decoded.isRecycled) decoded.recycle()
+                    }
+                } else {
+                    decoded
+                }
+                if (!scaled.hasAlpha()) {
+                    scaled
+                } else {
+                    val opaque = Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.ARGB_8888)
+                    val canvas = android.graphics.Canvas(opaque)
+                    canvas.drawColor(android.graphics.Color.WHITE)
+                    canvas.drawBitmap(scaled, 0f, 0f, null)
+                    if (!scaled.isRecycled) scaled.recycle()
+                    opaque
+                }
             } ?: return@runCatching false
 
             targetCoverFile.parentFile?.mkdirs()
             FileOutputStream(targetCoverFile).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
             }
             bitmap.recycle()
             targetCoverFile.exists() && targetCoverFile.length() > 0L

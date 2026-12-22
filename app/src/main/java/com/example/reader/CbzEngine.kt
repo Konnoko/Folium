@@ -25,7 +25,7 @@ data class CbzImportInfo(
 object CbzEngine {
 
     private const val DEFAULT_MAX_DIM_PX = 1800
-    private const val COVER_MAX_DIM_PX = 480
+    private const val COVER_MAX_DIM_PX = 900
 
     private val imageExtensions = setOf(
         "jpg", "jpeg", "jfif", "png", "webp", "bmp", "gif", "heic", "heif", "avif"
@@ -98,11 +98,11 @@ object CbzEngine {
                 if (firstName != null) {
                     val bytes = readZipEntryBytes(zip, firstName)
                     if (bytes != null) {
-                        val bitmap = decodeBytesBitmap(bytes, maxDimensionPx = COVER_MAX_DIM_PX)
+                        val bitmap = decodeHighQualityCover(bytes, maxDimensionPx = COVER_MAX_DIM_PX)
                         if (bitmap != null) {
                             targetCoverFile.parentFile?.mkdirs()
                             BufferedOutputStream(FileOutputStream(targetCoverFile), 32 * 1024).use { out ->
-                                bitmap.compress(Bitmap.CompressFormat.JPEG, 84, out)
+                                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
                             }
                             bitmap.recycle()
                             hasCover = targetCoverFile.exists() && targetCoverFile.length() > 0L
@@ -320,6 +320,46 @@ object CbzEngine {
             inPreferredConfig = Bitmap.Config.RGB_565
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    }
+
+    private fun decodeHighQualityCover(bytes: ByteArray, maxDimensionPx: Int): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+        val origW = boundsOpts.outWidth
+        val origH = boundsOpts.outHeight
+        if (origW <= 0 || origH <= 0) return null
+
+        // Keep decoded dimension >= maxDimensionPx before smooth bilinear downscaling.
+        var sampleSize = 1
+        while (maxOf(origW, origH) / (sampleSize * 2) >= maxDimensionPx) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
+        val maxSide = maxOf(decoded.width, decoded.height)
+        val scaled = if (maxSide > maxDimensionPx) {
+            val scale = maxDimensionPx.toFloat() / maxSide.toFloat()
+            val dstW = (decoded.width * scale).toInt().coerceAtLeast(1)
+            val dstH = (decoded.height * scale).toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(decoded, dstW, dstH, true).also {
+                if (it !== decoded && !decoded.isRecycled) decoded.recycle()
+            }
+        } else {
+            decoded
+        }
+
+        if (!scaled.hasAlpha()) return scaled
+
+        val opaque = Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(opaque)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        canvas.drawBitmap(scaled, 0f, 0f, null)
+        if (!scaled.isRecycled) scaled.recycle()
+        return opaque
     }
 
     /**

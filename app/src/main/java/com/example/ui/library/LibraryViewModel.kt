@@ -328,6 +328,17 @@ class LibraryViewModel(
         }
     }
 
+    fun prepareExternalPreview(uri: Uri, onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            val result = repository.prepareExternalPreview(uri)
+            result.onSuccess { doc ->
+                onReady(doc.token)
+            }.onFailure { err ->
+                statusMessageFlow.value = err.message ?: "No se pudo abrir el archivo externo."
+            }
+        }
+    }
+
     fun deleteBook(book: BookEntity) {
         viewModelScope.launch {
             repository.deleteBook(book)

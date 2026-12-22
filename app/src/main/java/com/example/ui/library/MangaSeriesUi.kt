@@ -44,17 +44,130 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.example.data.model.BookEntity
 import com.example.data.model.DocumentFormat
 import com.example.data.model.LibrarySection
 import com.example.ui.components.FoliumIcons
 import com.example.ui.components.MatteFormatBadge
 import com.example.ui.i18n.LocalFolioStrings
+
+/**
+ * Renders a manga series cover stack where volume 2 (and volume 3 if available)
+ * peek cleanly behind volume 1 using straight parallel offsets (zero rotation stair-stepping).
+ */
+@Composable
+private fun StackedMangaCovers(
+    coverPaths: List<String>,
+    totalVolumes: Int,
+    title: String,
+    formatLabel: String,
+    frontWidth: Dp,
+    frontHeight: Dp,
+    peekStepX: Dp,
+    peekStepY: Dp,
+    modifier: Modifier = Modifier
+) {
+    val firstCover = coverPaths.getOrNull(0)
+    val secondCover = coverPaths.getOrNull(1)
+    val thirdCover = coverPaths.getOrNull(2)
+    val hasSecond = totalVolumes >= 2
+    val hasThird = totalVolumes >= 3
+    val extraLayers = (totalVolumes - 1).coerceIn(0, 2)
+    val totalWidth = frontWidth + peekStepX * extraLayers
+    val totalHeight = frontHeight + peekStepY * extraLayers
+
+    Box(
+        modifier = modifier.size(width = totalWidth, height = totalHeight)
+    ) {
+        if (hasThird) {
+            val layer3Height = (frontHeight - 4.dp).coerceAtLeast(1.dp)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = peekStepX * 2, bottom = peekStepY * 2)
+                    .size(width = frontWidth, height = layer3Height)
+                    .clip(MaterialTheme.shapes.small)
+                    .zIndex(0f)
+            ) {
+                if (thirdCover != null) {
+                    BookCoverThumbnail(
+                        coverPath = thirdCover,
+                        title = title,
+                        formatLabel = formatLabel,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(0.84f)
+                    )
+                } else {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {}
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.22f))
+                )
+            }
+        }
+
+        if (hasSecond) {
+            val layer2Height = (frontHeight - 2.dp).coerceAtLeast(1.dp)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = peekStepX, bottom = peekStepY)
+                    .size(width = frontWidth, height = layer2Height)
+                    .clip(MaterialTheme.shapes.small)
+                    .zIndex(1f)
+            ) {
+                if (secondCover != null) {
+                    BookCoverThumbnail(
+                        coverPath = secondCover,
+                        title = title,
+                        formatLabel = formatLabel,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(0.92f)
+                    )
+                } else {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {}
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.12f))
+                )
+            }
+        }
+
+        BookCoverThumbnail(
+            coverPath = firstCover,
+            title = title,
+            formatLabel = formatLabel,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .size(width = frontWidth, height = frontHeight)
+                .zIndex(2f)
+        )
+    }
+}
 
 @Composable
 internal fun MatteSeriesListCard(
@@ -94,41 +207,17 @@ internal fun MatteSeriesListCard(
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // Subtle stacked cover effect for multi-volume series
-            Box(
-                modifier = Modifier
-                    .width(76.dp)
-                    .height(108.dp)
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .width(64.dp)
-                        .height(100.dp),
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {}
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(end = 4.dp, top = 2.dp)
-                        .width(66.dp)
-                        .height(102.dp),
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {}
-                BookCoverThumbnail(
-                    coverPath = group.coverPath,
-                    title = group.title,
-                    formatLabel = s.filterCbz.uppercase(),
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .width(68.dp)
-                        .height(102.dp)
-                )
-            }
+            // Stacked real manga volume covers peeking behind volume 1
+            StackedMangaCovers(
+                coverPaths = group.stackedCoverPaths,
+                totalVolumes = group.items.size,
+                title = group.title,
+                formatLabel = s.filterCbz.uppercase(),
+                frontWidth = 68.dp,
+                frontHeight = 102.dp,
+                peekStepX = 6.dp,
+                peekStepY = 4.dp
+            )
 
             Column(
                 modifier = Modifier
@@ -262,7 +351,7 @@ internal fun MatteSeriesGridCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(282.dp)
+            .height(328.dp)
             .testTag("series_card_${group.key}")
             .clip(MaterialTheme.shapes.medium)
             .clickable(onClick = onClick),
@@ -276,31 +365,28 @@ internal fun MatteSeriesGridCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(132.dp)
+                    .height(198.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f))
             ) {
-                // Subtle stacked sheet effect behind cover
-                Surface(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {}
-
-                BookCoverThumbnail(
-                    coverPath = group.coverPath,
+                // Real stacked portrait covers peeking out behind volume 1
+                StackedMangaCovers(
+                    coverPaths = group.stackedCoverPaths,
+                    totalVolumes = group.items.size,
                     title = group.title,
                     formatLabel = s.filterCbz.uppercase(),
+                    frontWidth = 114.dp,
+                    frontHeight = 162.dp,
+                    peekStepX = 9.dp,
+                    peekStepY = 5.dp,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 10.dp, end = 12.dp, top = 12.dp)
+                        .align(Alignment.Center)
+                        .padding(top = 6.dp, bottom = 2.dp)
                 )
 
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 16.dp, top = 18.dp),
+                        .padding(start = 10.dp, top = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -324,7 +410,7 @@ internal fun MatteSeriesGridCard(
                     Surface(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 18.dp, end = 18.dp),
+                            .padding(top = 10.dp, end = 10.dp),
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -485,13 +571,15 @@ internal fun MangaSeriesDetailView(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BookCoverThumbnail(
-                            coverPath = group.coverPath,
+                        StackedMangaCovers(
+                            coverPaths = group.stackedCoverPaths,
+                            totalVolumes = group.items.size,
                             title = group.title,
                             formatLabel = s.filterCbz.uppercase(),
-                            modifier = Modifier
-                                .width(80.dp)
-                                .height(118.dp)
+                            frontWidth = 82.dp,
+                            frontHeight = 120.dp,
+                            peekStepX = 7.dp,
+                            peekStepY = 4.dp
                         )
 
                         Column(
@@ -637,26 +725,42 @@ private fun MangaChapterRowCard(
                 .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                modifier = Modifier.size(38.dp),
-                shape = MaterialTheme.shapes.small,
-                color = badgeBg
+            Box(
+                modifier = Modifier
+                    .width(44.dp)
+                    .height(62.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (entry.isCompleted) {
-                        Icon(
-                            imageVector = Icons.Outlined.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = badgeFg
-                        )
-                    } else {
-                        Text(
-                            text = (index + 1).toString().padStart(2, '0'),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = badgeFg
-                        )
+                BookCoverThumbnail(
+                    coverPath = book.coverPath,
+                    title = entry.chapterLabel,
+                    formatLabel = (index + 1).toString().padStart(2, '0'),
+                    modifier = Modifier.fillMaxSize()
+                )
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(2.dp)
+                        .size(18.dp),
+                    shape = CircleShape,
+                    color = badgeBg,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.surface)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (entry.isCompleted) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(11.dp),
+                                tint = badgeFg
+                            )
+                        } else {
+                            Text(
+                                text = (index + 1).toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = badgeFg
+                            )
+                        }
                     }
                 }
             }

@@ -7,9 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -70,6 +67,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -98,21 +96,22 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.local.UserGeminiKeyStore
 import com.example.data.model.DocumentFormat
 import com.example.data.model.ReadingTheme
+import com.example.reader.CloudImageTranslator
+import com.example.reader.CloudTranslationResult
+import com.example.reader.CloudTranslationStage
 import com.example.reader.EpubBlockType
-import com.example.reader.ExternalImageTarget
-import com.example.reader.ImageRegionSharer
-import com.example.reader.ImageShareResult
-import com.example.reader.ImageTextScanner
 import com.example.reader.NormRect
 import com.example.reader.OcrCropGeometry
 import com.example.reader.SelectionGranularity
 import com.example.reader.TranslatorLaunchResult
 import com.example.reader.TranslatorLauncher
 import com.example.reader.TranslatorTarget
-import com.example.ui.components.ImageOcrSheet
+import com.example.ui.components.CloudTranslationSheet
 import com.example.ui.components.OcrCropOverlay
+import com.example.ui.components.SaveExternalDocumentSheet
 import com.example.ui.components.TranslatorNotInstalledDialog
 import com.example.ui.components.TranslatorSettingsSheet
 import com.example.ui.i18n.LocalFolioStrings
@@ -143,7 +142,8 @@ private val AmoledPdfMatrix = ColorMatrix(
 @Composable
 fun ReaderScreen(
     viewModel: ReaderViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onExternalSaved: (Long, Int) -> Unit = { _, _ -> }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -153,12 +153,25 @@ fun ReaderScreen(
     var showAnnotationsSheet by remember { mutableStateOf(false) }
     var showTocSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showSaveExternalSheet by remember { mutableStateOf(false) }
+    var saveExternalError by remember { mutableStateOf<String?>(null) }
     var showTranslatorSheet by remember { mutableStateOf(false) }
     var dismissedSelectionGuideThisSession by remember { mutableStateOf(false) }
-    var showOcrSheet by remember { mutableStateOf(false) }
-    var isOcrScanning by remember { mutableStateOf(false) }
-    var ocrExtractedText by remember { mutableStateOf("") }
-    var ocrErrorMessage by remember { mutableStateOf<String?>(null) }
+    var showCloudTranslateSheet by remember { mutableStateOf(false) }
+    var isCloudTranslating by remember { mutableStateOf(false) }
+    var cloudStage by remember { mutableStateOf(CloudTranslationStage.CROPPING) }
+    var cloudTranslatedText by remember { mutableStateOf("") }
+    var cloudNoTextDetected by remember { mutableStateOf(false) }
+    var cloudErrorMessage by remember { mutableStateOf<String?>(null) }
+    var cloudTargetLang by remember { mutableStateOf("es") }
+    var cloudTranslateJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var cloudRunId by remember { mutableIntStateOf(0) }
+    var isSavingCloudFavorite by remember { mutableStateOf(false) }
+    var isCloudFavoriteSaved by remember { mutableStateOf(false) }
+    var cloudFavoriteJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var lastCropMapped by remember { mutableStateOf<NormRect?>(null) }
+    var lastCropPageIndex by remember { mutableStateOf(0) }
+    var lastCropIsCbz by remember { mutableStateOf(false) }
     var missingTranslatorPrompt by remember { mutableStateOf<Pair<TranslatorTarget, String>?>(null) }
 
     val coroutineScope = rememberCoroutineScope()
@@ -203,7 +216,6 @@ fun ReaderScreen(
     var cropRectPx by remember { mutableStateOf<Rect?>(null) }
     var cropViewportW by remember { mutableFloatStateOf(0f) }
     var cropViewportH by remember { mutableFloatStateOf(0f) }
-    var exportingTarget by remember { mutableStateOf<ExternalImageTarget?>(null) }
 
     LaunchedEffect(uiState.currentUnit, uiState.pdfViewMode) {
         if (showOcrCropOverlay) {
@@ -248,7 +260,7 @@ fun ReaderScreen(
                 offsetY = pageOffset.y
             )
             if (mapped == null) {
-                viewModel.showStatus(s.ocrNoTextTitle)
+                viewModel.showStatus(s.cloudTranslateNoTextTitle)
                 null
             } else {
                 bmp to mapped
@@ -287,106 +299,139 @@ fun ReaderScreen(
             }
         }
 
-    val executeCropOcr: () -> Unit = {
-        val pair = mapCurrentCropNorm()
-        if (pair != null) {
-            val (bmp, mapped) = pair
-            val currentBook = book
-            val currentPageIndex = uiState.currentUnit
-            val isCbzBook = isCbz
-            showOcrCropOverlay = false
-            showOcrSheet = true
-            isOcrScanning = true
-            ocrErrorMessage = null
-            ocrExtractedText = ""
-            coroutineScope.launch {
+    val runCloudTranslation: (Bitmap, NormRect, com.example.data.model.BookEntity?, Int, Boolean, String) -> Unit =
+        { fallbackBmp, mapped, currentBook, currentPageIndex, isCbzBook, targetLang ->
+            cloudTranslateJob?.cancel()
+            cloudFavoriteJob?.cancel()
+            val activeRunId = ++cloudRunId
+            showCloudTranslateSheet = true
+            isCloudTranslating = true
+            isSavingCloudFavorite = false
+            isCloudFavoriteSaved = false
+            cloudStage = CloudTranslationStage.CROPPING
+            cloudErrorMessage = null
+            cloudNoTextDetected = false
+            cloudTranslatedText = ""
+            lastCropMapped = mapped
+            lastCropPageIndex = currentPageIndex
+            lastCropIsCbz = isCbzBook
+            cloudTargetLang = targetLang
+            cloudTranslateJob = coroutineScope.launch {
                 val (regionBmp, shouldRecycle) = extractHighResRegionOrFallback(
-                    bmp, mapped, currentBook, currentPageIndex, isCbzBook
+                    fallbackBmp, mapped, currentBook, currentPageIndex, isCbzBook
                 )
                 try {
-                    ImageTextScanner.recognizeTextFromBitmap(context, regionBmp, null)
-                        .onSuccess { text ->
-                            ocrExtractedText = text
-                            isOcrScanning = false
+                    val customKey = UserGeminiKeyStore.getKey(context)
+                    when (
+                        val result = CloudImageTranslator.translateBitmap(
+                            source = regionBmp,
+                            targetLanguageCode = targetLang,
+                            timeoutErrorMessage = s.cloudTranslateTimeoutError,
+                            genericErrorMessage = s.cloudTranslateGenericError,
+                            customApiKey = customKey,
+                            onStageChanged = { nextStage ->
+                                coroutineScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                    if (activeRunId == cloudRunId && isCloudTranslating) {
+                                        cloudStage = nextStage
+                                    }
+                                }
+                            },
+                            onPartialText = { partial ->
+                                coroutineScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                    if (activeRunId == cloudRunId && isCloudTranslating) {
+                                        cloudTranslatedText = partial
+                                    }
+                                }
+                            }
+                        )
+                    ) {
+                        is CloudTranslationResult.Success -> {
+                            if (activeRunId == cloudRunId) {
+                                cloudTranslatedText = result.translation.translatedText
+                                cloudNoTextDetected = false
+                                cloudErrorMessage = null
+                            }
                         }
-                        .onFailure { err ->
-                            ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
-                            isOcrScanning = false
+                        is CloudTranslationResult.NoTextDetected -> {
+                            if (activeRunId == cloudRunId) {
+                                cloudTranslatedText = ""
+                                cloudNoTextDetected = true
+                            }
                         }
+                        is CloudTranslationResult.Error -> {
+                            if (activeRunId == cloudRunId) {
+                                cloudErrorMessage = result.message
+                            }
+                        }
+                    }
                 } finally {
+                    if (activeRunId == cloudRunId) {
+                        isCloudTranslating = false
+                    }
                     if (shouldRecycle && !regionBmp.isRecycled) {
                         regionBmp.recycle()
                     }
                 }
             }
         }
-    }
 
-    val executeExternalImageShare: (ExternalImageTarget) -> Unit = { target ->
-        if (exportingTarget == null) {
-            val pair = mapCurrentCropNorm()
-            if (pair != null) {
-                val (bmp, mapped) = pair
-                val currentBook = book
-                val currentPageIndex = uiState.currentUnit
-                val isCbzBook = isCbz
-                exportingTarget = target
-                coroutineScope.launch {
-                    try {
-                        val (regionBmp, shouldRecycle) = extractHighResRegionOrFallback(
-                            bmp, mapped, currentBook, currentPageIndex, isCbzBook
-                        )
-                        val saved = try {
-                            ImageRegionSharer.saveCropAsPng(context, regionBmp)
-                        } finally {
-                            if (shouldRecycle && !regionBmp.isRecycled) {
-                                regionBmp.recycle()
-                            }
-                        }
-                        saved
-                            .onSuccess { pngFile ->
-                                when (
-                                    val shareRes = ImageRegionSharer.shareCropImage(
-                                        context = context,
-                                        pngFile = pngFile,
-                                        target = target,
-                                        chooserTitle = s.ocrShareImageChooserTitle
-                                    )
-                                ) {
-                                    is ImageShareResult.Launched,
-                                    is ImageShareResult.LaunchedFallbackChooser -> Unit
-                                    is ImageShareResult.Error -> viewModel.showStatus(shareRes.message)
-                                }
-                            }
-                            .onFailure { err ->
-                                viewModel.showStatus(err.localizedMessage ?: s.ocrImageExportError)
-                            }
-                    } finally {
-                        exportingTarget = null
-                    }
-                }
-            }
+    val executeCropTranslate: () -> Unit = {
+        val pair = mapCurrentCropNorm()
+        if (pair != null && !isCloudTranslating) {
+            val (bmp, mapped) = pair
+            showOcrCropOverlay = false
+            runCloudTranslation(bmp, mapped, book, uiState.currentUnit, isCbz, cloudTargetLang)
         }
     }
 
-    val ocrImagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            showOcrSheet = true
-            isOcrScanning = true
-            ocrErrorMessage = null
-            ocrExtractedText = ""
-            coroutineScope.launch {
-                ImageTextScanner.recognizeTextFromUri(context, uri)
-                    .onSuccess { text ->
-                        ocrExtractedText = text
-                        isOcrScanning = false
+    val retranslateLastCrop: (String) -> Unit = { newLang ->
+        val bmp = activeCropBitmap
+        val mapped = lastCropMapped
+        if (bmp != null && !bmp.isRecycled && mapped != null && !isCloudTranslating && !isSavingCloudFavorite) {
+            runCloudTranslation(bmp, mapped, book, lastCropPageIndex, lastCropIsCbz, newLang)
+        }
+    }
+
+    val saveLastCropFavorite: (String, String) -> Unit = { translatedText, noteText ->
+        val bmp = activeCropBitmap
+        val mapped = lastCropMapped
+        if (uiState.isExternalUnsaved) {
+            viewModel.showStatus(s.externalSaveRequiredMsg)
+        } else if (bmp != null && !bmp.isRecycled && mapped != null && !isCloudTranslating && !isSavingCloudFavorite) {
+            cloudFavoriteJob?.cancel()
+            isSavingCloudFavorite = true
+            val activeRunId = cloudRunId
+            cloudFavoriteJob = coroutineScope.launch {
+                var regionBmp: Bitmap? = null
+                var shouldRecycle = false
+                try {
+                    val extracted = extractHighResRegionOrFallback(
+                        bmp, mapped, book, lastCropPageIndex, lastCropIsCbz
+                    )
+                    regionBmp = extracted.first
+                    shouldRecycle = extracted.second
+                    val saved = viewModel.saveTranslatedPanelFavorite(
+                        unitIndex = lastCropPageIndex,
+                        panelBitmap = regionBmp,
+                        translatedText = translatedText,
+                        note = noteText
+                    )
+                    if (activeRunId == cloudRunId) {
+                        if (saved) {
+                            isCloudFavoriteSaved = true
+                            viewModel.showStatus(s.cloudTranslateFavoriteSavedMsg)
+                        } else {
+                            viewModel.showStatus(s.cloudTranslateFavoriteSaveError)
+                        }
                     }
-                    .onFailure { err ->
-                        ocrErrorMessage = err.localizedMessage ?: s.ocrErrorTitle
-                        isOcrScanning = false
+                } finally {
+                    if (activeRunId == cloudRunId) {
+                        isSavingCloudFavorite = false
                     }
+                    if (shouldRecycle && regionBmp != null && !regionBmp.isRecycled) {
+                        regionBmp.recycle()
+                    }
+                }
             }
         }
     }
@@ -560,12 +605,26 @@ fun ReaderScreen(
                         onClick = { showSettingsSheet = true },
                         modifier = Modifier.testTag("reader_settings_button")
                     ) {
-                        Icon(
-                            imageVector = FoliumIcons.Tune,
-                            contentDescription = "Ajustes",
-                            modifier = Modifier.size(21.dp),
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
+                        BadgedBox(
+                            badge = {
+                                if (uiState.isExternalUnsaved) {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = FoliumIcons.Tune,
+                                contentDescription = if (uiState.isExternalUnsaved) {
+                                    "${s.settings} · ${s.externalUnsavedBadgeDesc}"
+                                } else {
+                                    s.settings
+                                },
+                                modifier = Modifier.size(21.dp),
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -591,7 +650,13 @@ fun ReaderScreen(
                         onTranslate = { target ->
                             handleTranslate(target, currentSelection.selectedText)
                         },
-                        onAnnotate = viewModel::openAnnotationEditorForSelection,
+                        onAnnotate = {
+                            if (uiState.isExternalUnsaved) {
+                                viewModel.showStatus(s.externalSaveRequiredMsg)
+                            } else {
+                                viewModel.openAnnotationEditorForSelection()
+                            }
+                        },
                         onCopy = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("Folium", currentSelection.selectedText))
@@ -825,10 +890,10 @@ fun ReaderScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         shadowElevation = 6.dp
                     ) {
-                        val controlsEnabled = cropRectPx != null && !isOcrScanning && exportingTarget == null
+                        val controlsEnabled = cropRectPx != null && !isCloudTranslating
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
@@ -844,10 +909,10 @@ fun ReaderScreen(
                             }
 
                             androidx.compose.material3.Button(
-                                onClick = { executeExternalImageShare(ExternalImageTarget.GOOGLE_TRANSLATE) },
+                                onClick = executeCropTranslate,
                                 enabled = controlsEnabled,
                                 shape = MaterialTheme.shapes.medium,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
@@ -856,7 +921,7 @@ fun ReaderScreen(
                                     .minimumInteractiveComponentSize()
                                     .testTag("ocr_crop_translate_button")
                             ) {
-                                if (exportingTarget == ExternalImageTarget.GOOGLE_TRANSLATE) {
+                                if (isCloudTranslating) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
@@ -866,83 +931,13 @@ fun ReaderScreen(
                                     Icon(
                                         imageVector = FoliumIcons.Translate,
                                         contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = s.ocrTranslateImageLabel,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-
-                            androidx.compose.material3.FilledTonalButton(
-                                onClick = { executeExternalImageShare(ExternalImageTarget.GOOGLE_LENS) },
-                                enabled = controlsEnabled,
-                                shape = MaterialTheme.shapes.medium,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("ocr_crop_lens_button")
-                            ) {
-                                if (exportingTarget == ExternalImageTarget.GOOGLE_LENS) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = FoliumIcons.Lens,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = s.ocrLensLabel,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-
-                            androidx.compose.material3.OutlinedButton(
-                                onClick = executeCropOcr,
-                                enabled = controlsEnabled,
-                                shape = MaterialTheme.shapes.medium,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("ocr_crop_scan_button")
-                            ) {
-                                if (isOcrScanning) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = FoliumIcons.DocumentScanner,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = s.ocrScanShortLabel,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -997,7 +992,11 @@ fun ReaderScreen(
             },
             onAddPageNote = {
                 showAnnotationsSheet = false
-                viewModel.openNewPageNoteEditor()
+                if (uiState.isExternalUnsaved) {
+                    viewModel.showStatus(s.externalSaveRequiredMsg)
+                } else {
+                    viewModel.openNewPageNoteEditor()
+                }
             },
             onDismiss = { showAnnotationsSheet = false }
         )
@@ -1046,7 +1045,47 @@ fun ReaderScreen(
                 showTranslatorSheet = true
             },
             onToggleShowReaderOcrButton = viewModel::setShowReaderOcrButton,
+            isExternalUnsaved = uiState.isExternalUnsaved,
+            onOpenSaveExternal = {
+                showSettingsSheet = false
+                saveExternalError = null
+                viewModel.loadExistingMangaTargets()
+                showSaveExternalSheet = true
+            },
             onDismiss = { showSettingsSheet = false }
+        )
+    }
+
+    // Save External Document Sheet
+    if (showSaveExternalSheet && uiState.isExternalUnsaved) {
+        val extFormat = uiState.externalFormat ?: book?.documentFormat ?: DocumentFormat.CBZ
+        SaveExternalDocumentSheet(
+            initialBaseName = uiState.externalDisplayBaseName.ifBlank { book?.title.orEmpty() },
+            format = extFormat,
+            existingMangaTargets = uiState.existingMangaTargets,
+            isSaving = uiState.isSavingExternal,
+            errorMessage = saveExternalError,
+            onSave = { renamedBaseName, section, attachToSeriesName ->
+                saveExternalError = null
+                viewModel.saveExternalToLibrary(
+                    renamedBaseName = renamedBaseName,
+                    section = section,
+                    attachToSeriesName = attachToSeriesName,
+                    onSaved = { newBookId, resumeUnit ->
+                        showSaveExternalSheet = false
+                        onExternalSaved(newBookId, resumeUnit)
+                    },
+                    onError = { err ->
+                        saveExternalError = err
+                    }
+                )
+            },
+            onDismiss = {
+                if (!uiState.isSavingExternal) {
+                    showSaveExternalSheet = false
+                    saveExternalError = null
+                }
+            }
         )
     }
 
@@ -1097,31 +1136,43 @@ fun ReaderScreen(
 
     // OCR Crop Viewfinder Sheet removed in favor of on-screen overlay
 
-    // OCR Sheet (from current PDF/CBZ page bitmap or Photo Picker image)
-    if (showOcrSheet) {
-        ImageOcrSheet(
-            isScanning = isOcrScanning,
-            initialText = ocrExtractedText,
-            errorMessage = ocrErrorMessage,
-            translatorPreference = prefs.translatorPreference,
+    // Cloud image translation sheet (Gemini vision via Firebase AI Logic)
+    if (showCloudTranslateSheet) {
+        val usingCustomKey = remember(showCloudTranslateSheet) { UserGeminiKeyStore.hasKey(context) }
+        CloudTranslationSheet(
+            isTranslating = isCloudTranslating,
+            stage = cloudStage,
+            targetLanguageCode = cloudTargetLang,
+            translatedText = cloudTranslatedText,
+            errorMessage = cloudErrorMessage,
+            noTextDetected = cloudNoTextDetected,
+            usingCustomKey = usingCustomKey,
+            isSavingFavorite = isSavingCloudFavorite,
+            isFavoriteSaved = isCloudFavoriteSaved,
+            onSelectTargetLanguage = { newLang ->
+                cloudTargetLang = newLang
+                retranslateLastCrop(newLang)
+            },
+            onRetry = { retranslateLastCrop(cloudTargetLang) },
+            onSaveFavorite = saveLastCropFavorite,
             onCopy = { text ->
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Folium OCR", text))
+                clipboard.setPrimaryClip(ClipData.newPlainText("Folium", text))
                 viewModel.showStatus(s.copiedToClipboard)
             },
-            onTranslate = { target, text ->
-                handleTranslate(target, text)
-            },
-            onScanAnotherImage = {
-                ocrImagePicker.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
-            },
             onAnnotate = { text ->
-                showOcrSheet = false
-                viewModel.openAnnotationEditorWithText(text)
+                cloudTranslateJob?.cancel()
+                showCloudTranslateSheet = false
+                if (uiState.isExternalUnsaved) {
+                    viewModel.showStatus(s.externalSaveRequiredMsg)
+                } else {
+                    viewModel.openAnnotationEditorWithText(text)
+                }
             },
-            onDismiss = { showOcrSheet = false }
+            onDismiss = {
+                cloudTranslateJob?.cancel()
+                showCloudTranslateSheet = false
+            }
         )
     }
 
@@ -1221,7 +1272,7 @@ private fun CbzPageViewer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = FoliumIcons.DocumentScanner,
+                        imageVector = FoliumIcons.Translate,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1327,7 +1378,7 @@ private fun PdfPageViewer(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = FoliumIcons.DocumentScanner,
+                            imageVector = FoliumIcons.Translate,
                             contentDescription = LocalFolioStrings.current.ocrActionLabel,
                             modifier = Modifier.size(18.dp)
                         )

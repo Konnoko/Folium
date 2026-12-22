@@ -30,6 +30,13 @@ data class MangaSeriesGroup(
     val coverPath: String?
         get() = items.firstOrNull { !it.item.book.coverPath.isNullOrBlank() }?.item?.book?.coverPath
 
+    /** Up to 3 volume cover paths in display order (front = vol 1, peeking = vol 2, vol 3). */
+    val stackedCoverPaths: List<String>
+        get() = items
+            .mapNotNull { it.item.book.coverPath?.takeIf { path -> path.isNotBlank() } }
+            .distinct()
+            .take(3)
+
     val isFavorite: Boolean
         get() = items.any { it.item.book.isFavorite }
 
