@@ -1,14 +1,22 @@
 package com.example.ui.reader
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -19,6 +27,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +46,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
@@ -69,6 +80,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -93,11 +105,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.UserGeminiKeyStore
 import com.example.data.model.DocumentFormat
+import com.example.data.model.LibrarySection
 import com.example.data.model.ReadingTheme
 import com.example.reader.CloudImageTranslator
 import com.example.reader.CloudTranslationResult
@@ -106,6 +120,7 @@ import com.example.reader.EpubBlockType
 import com.example.reader.NormRect
 import com.example.reader.OcrCropGeometry
 import com.example.reader.SelectionGranularity
+import com.example.reader.TranslatorAvailability
 import com.example.reader.TranslatorLaunchResult
 import com.example.reader.TranslatorLauncher
 import com.example.reader.TranslatorTarget
@@ -117,7 +132,9 @@ import com.example.ui.components.TranslatorSettingsSheet
 import com.example.ui.i18n.LocalFolioStrings
 import com.example.ui.theme.FolioReaderTheme
 import com.example.ui.theme.FoliumMotion
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // Matte black reading filter for PDF bitmaps: #FFFFFF -> #141414, #000000 -> #EAE7E0
 private val MatteDarkPdfMatrix = ColorMatrix(
@@ -138,6 +155,11 @@ private val AmoledPdfMatrix = ColorMatrix(
         0f, 0f, 0f, 1f, 0f
     )
 )
+
+private enum class CropOverlayMode {
+    TRANSLATE,
+    CROP
+}
 
 @Composable
 fun ReaderScreen(
@@ -212,10 +234,51 @@ fun ReaderScreen(
     }
 
     var showOcrCropOverlay by remember { mutableStateOf(false) }
+    var cropOverlayMode by remember { mutableStateOf(CropOverlayMode.TRANSLATE) }
+    var isSavingCropOnly by remember { mutableStateOf(false) }
     var activeCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var cropRectPx by remember { mutableStateOf<Rect?>(null) }
     var cropViewportW by remember { mutableFloatStateOf(0f) }
     var cropViewportH by remember { mutableFloatStateOf(0f) }
+
+    var showReaderChrome by remember { mutableStateOf(true) }
+    var chromeAutoHideToken by remember { mutableIntStateOf(0) }
+    val isOverlayOrSheetOpen = showAnnotationsSheet ||
+        showTocSheet ||
+        showSettingsSheet ||
+        showSaveExternalSheet ||
+        showTranslatorSheet ||
+        showCloudTranslateSheet ||
+        showOcrCropOverlay ||
+        uiState.showAnnotationEditor ||
+        uiState.activeSelection != null ||
+        (prefs.tapTurnPagesEnabled && !prefs.hasSeenTapZonesGuide) ||
+        missingTranslatorPrompt != null
+
+    LaunchedEffect(
+        showReaderChrome,
+        chromeAutoHideToken,
+        isOverlayOrSheetOpen,
+        uiState.isLoading,
+        uiState.errorMessage
+    ) {
+        if (uiState.isLoading || uiState.errorMessage != null) return@LaunchedEffect
+        if (isOverlayOrSheetOpen) {
+            if (!showReaderChrome) showReaderChrome = true
+            return@LaunchedEffect
+        }
+        if (showReaderChrome) {
+            kotlinx.coroutines.delay(4_000L)
+            showReaderChrome = false
+        }
+    }
+
+    val revealReaderChrome: () -> Unit = {
+        if (!showReaderChrome) {
+            showReaderChrome = true
+            chromeAutoHideToken++
+        }
+    }
 
     LaunchedEffect(uiState.currentUnit, uiState.pdfViewMode) {
         if (showOcrCropOverlay) {
@@ -225,13 +288,25 @@ fun ReaderScreen(
     }
 
     BackHandler(enabled = showOcrCropOverlay) {
-        showOcrCropOverlay = false
+        if (!isSavingCropOnly) showOcrCropOverlay = false
     }
 
     val runBitmapOcr: (Bitmap) -> Unit = { bitmap ->
         activeCropBitmap = bitmap
         cropRectPx = null
+        cropOverlayMode = CropOverlayMode.TRANSLATE
         showOcrCropOverlay = true
+    }
+
+    val runBitmapCropOnly: (Bitmap) -> Unit = { bitmap ->
+        if (uiState.isExternalUnsaved) {
+            viewModel.showStatus(s.externalSaveRequiredMsg)
+        } else {
+            activeCropBitmap = bitmap
+            cropRectPx = null
+            cropOverlayMode = CropOverlayMode.CROP
+            showOcrCropOverlay = true
+        }
     }
 
     val mapCurrentCropNorm: () -> Pair<Bitmap, NormRect>? = {
@@ -270,12 +345,24 @@ fun ReaderScreen(
 
     val extractHighResRegionOrFallback: suspend (Bitmap, NormRect, com.example.data.model.BookEntity?, Int, Boolean) -> Pair<Bitmap, Boolean> =
         { fallbackBmp, mapped, currentBook, currentPageIndex, isCbzBook ->
-            val highRes = if (isCbzBook && currentBook != null) {
-                com.example.reader.CbzEngine.renderPageRegionBitmap(
-                    file = java.io.File(currentBook.localPath),
-                    pageIndex = currentPageIndex,
-                    normCrop = mapped
-                )
+            val highRes = if (currentBook != null) {
+                val bookFile = java.io.File(currentBook.localPath)
+                when {
+                    isCbzBook -> com.example.reader.CbzEngine.renderPageRegionBitmap(
+                        file = bookFile,
+                        pageIndex = currentPageIndex,
+                        normCrop = mapped,
+                        maxDimensionPx = 4096
+                    )
+                    currentBook.documentFormat == DocumentFormat.PDF ->
+                        com.example.reader.PdfEngine.renderPageRegionBitmap(
+                            file = bookFile,
+                            pageIndex = currentPageIndex,
+                            normCrop = mapped,
+                            maxDimensionPx = 3600
+                        )
+                    else -> null
+                }
             } else {
                 null
             }
@@ -384,6 +471,63 @@ fun ReaderScreen(
         }
     }
 
+    val performCropSave: (Boolean) -> Unit = { exportToGallery ->
+        val pair = mapCurrentCropNorm()
+        if (pair != null && !isSavingCropOnly) {
+            val (bmp, mapped) = pair
+            val currentPageIndex = uiState.currentUnit
+            isSavingCropOnly = true
+            coroutineScope.launch {
+                var regionBmp: Bitmap? = null
+                var shouldRecycle = false
+                try {
+                    val extracted = extractHighResRegionOrFallback(
+                        bmp, mapped, book, currentPageIndex, isCbz
+                    )
+                    regionBmp = extracted.first
+                    shouldRecycle = extracted.second
+                    val result = viewModel.savePanelCropOnly(
+                        unitIndex = currentPageIndex,
+                        panelBitmap = regionBmp,
+                        exportToGallery = exportToGallery
+                    )
+                    if (result.savedInLibrary) {
+                        showOcrCropOverlay = false
+                        viewModel.showStatus(
+                            if (result.savedToGallery) s.cropSavedMsg else s.cropSavedLocalOnlyMsg
+                        )
+                    } else {
+                        viewModel.showStatus(s.cropSaveErrorMsg)
+                    }
+                } finally {
+                    isSavingCropOnly = false
+                    if (shouldRecycle && regionBmp != null && !regionBmp.isRecycled) {
+                        regionBmp.recycle()
+                    }
+                }
+            }
+        }
+    }
+
+    val galleryWritePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        performCropSave(granted)
+    }
+
+    val executeCropSave: () -> Unit = {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            galleryWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            performCropSave(true)
+        }
+    }
+
     val retranslateLastCrop: (String) -> Unit = { newLang ->
         val bmp = activeCropBitmap
         val mapped = lastCropMapped
@@ -462,221 +606,47 @@ fun ReaderScreen(
 
     val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val view = LocalView.current
+    val systemDark = isSystemInDarkTheme()
+    val appIsDark = prefs.resolvedIsDark(systemDark)
 
-    DisposableEffect(prefs.readingTheme, prefs.isDarkMode) {
+    DisposableEffect(prefs.readingTheme, appIsDark) {
         val window = (view.context as? Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         val lightReaderBars = !prefs.readingTheme.isDark
         controller?.isAppearanceLightStatusBars = lightReaderBars
         controller?.isAppearanceLightNavigationBars = lightReaderBars
         onDispose {
-            val lightAppBars = !prefs.isDarkMode
+            val lightAppBars = !appIsDark
             controller?.isAppearanceLightStatusBars = lightAppBars
             controller?.isAppearanceLightNavigationBars = lightAppBars
         }
     }
 
+    val showChrome = !showOcrCropOverlay && (
+        showReaderChrome ||
+            isOverlayOrSheetOpen ||
+            uiState.isLoading ||
+            uiState.errorMessage != null
+    )
+    val isPageViewerMode = !uiState.isLoading &&
+        uiState.errorMessage == null &&
+        (isCbz || (isPdf && uiState.pdfViewMode == PdfViewMode.PAGE))
+
+    var cachedAvailability by remember { mutableStateOf(TranslatorAvailability(false, false)) }
+    LaunchedEffect(showSettingsSheet, showTranslatorSheet) {
+        if (showSettingsSheet || showTranslatorSheet) {
+            cachedAvailability = withContext(Dispatchers.IO) {
+                TranslatorLauncher.checkAvailability(context)
+            }
+        }
+    }
+
     FolioReaderTheme(readingTheme = prefs.readingTheme) {
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = safeInsets.only(WindowInsetsSides.Horizontal),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background)
-                    .windowInsetsPadding(safeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("reader_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.back),
-                            modifier = Modifier.size(22.dp),
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp)
-                    ) {
-                        Text(
-                            text = book?.title ?: s.loading,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        val subtitle = when {
-                            isPdf -> "PDF · ${s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)}"
-                            isCbz -> "CBZ · ${s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)}"
-                            else -> {
-                                val chTitle = uiState.epubBook?.chapters?.getOrNull(uiState.currentUnit)?.title
-                                if (!chTitle.isNullOrBlank()) chTitle
-                                else s.chapterShort(uiState.currentUnit + 1, uiState.totalUnits)
-                            }
-                        }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    if (isPdf) {
-                        IconButton(
-                            onClick = { viewModel.togglePdfViewMode() },
-                            modifier = Modifier.testTag("toggle_pdf_mode_button")
-                        ) {
-                            Icon(
-                                imageVector = if (uiState.pdfViewMode == PdfViewMode.PAGE) {
-                                    FoliumIcons.Article
-                                } else {
-                                    FoliumIcons.PictureAsPdf
-                                },
-                                contentDescription = if (uiState.pdfViewMode == PdfViewMode.PAGE) {
-                                    stringResource(R.string.pdf_text_mode)
-                                } else {
-                                    stringResource(R.string.pdf_page_mode)
-                                },
-                                modifier = Modifier.size(21.dp),
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { viewModel.cycleReadingTheme() },
-                        modifier = Modifier.testTag("reader_dark_mode_button")
-                    ) {
-                        val themeIcon = when (prefs.readingTheme) {
-                            ReadingTheme.WHITE -> FoliumIcons.LightMode
-                            ReadingTheme.BLACK -> FoliumIcons.DarkMode
-                            ReadingTheme.AMOLED -> FoliumIcons.Contrast
-                        }
-                        Icon(
-                            imageVector = themeIcon,
-                            contentDescription = s.readingThemeName(prefs.readingTheme),
-                            modifier = Modifier.size(21.dp),
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { showAnnotationsSheet = true },
-                        modifier = Modifier.testTag("reader_annotations_button")
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (uiState.annotations.isNotEmpty()) {
-                                    Badge(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ) {
-                                        Text("${uiState.annotations.size}")
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = FoliumIcons.BookmarkBorder,
-                                contentDescription = stringResource(R.string.annotations),
-                                modifier = Modifier.size(21.dp),
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { showSettingsSheet = true },
-                        modifier = Modifier.testTag("reader_settings_button")
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (uiState.isExternalUnsaved) {
-                                    Badge(
-                                        containerColor = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = FoliumIcons.Tune,
-                                contentDescription = if (uiState.isExternalUnsaved) {
-                                    "${s.settings} · ${s.externalUnsavedBadgeDesc}"
-                                } else {
-                                    s.settings
-                                },
-                                modifier = Modifier.size(21.dp),
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                    }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            }
-        },
-        bottomBar = {
-            val activeSelection = uiState.activeSelection
-            AnimatedContent(
-                targetState = activeSelection,
-                contentKey = { it != null },
-                transitionSpec = FoliumMotion.contentTransition(),
-                label = "reader_bottom_bar_transition"
-            ) { currentSelection ->
-                if (currentSelection != null) {
-                    SelectionActionDock(
-                        selection = currentSelection,
-                        translatorPreference = prefs.translatorPreference,
-                        onGranularityChange = viewModel::setSelectionGranularity,
-                        onExpandLeft = viewModel::expandSelectionLeft,
-                        onShrinkLeft = viewModel::shrinkSelectionLeft,
-                        onShrinkRight = viewModel::shrinkSelectionRight,
-                        onExpandRight = viewModel::expandSelectionRight,
-                        onTranslate = { target ->
-                            handleTranslate(target, currentSelection.selectedText)
-                        },
-                        onAnnotate = {
-                            if (uiState.isExternalUnsaved) {
-                                viewModel.showStatus(s.externalSaveRequiredMsg)
-                            } else {
-                                viewModel.openAnnotationEditorForSelection()
-                            }
-                        },
-                        onCopy = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Folium", currentSelection.selectedText))
-                            viewModel.showStatus(s.copiedToClipboard)
-                        },
-                        onDismiss = viewModel::clearSelection
-                    )
-                } else {
-                    ReaderBottomNavigator(
-                        currentUnit = uiState.currentUnit,
-                        totalUnits = uiState.totalUnits,
-                        unitLabel = if (isPdf || isCbz) s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)
-                        else s.chapterShort(uiState.currentUnit + 1, uiState.totalUnits),
-                        onPrev = viewModel::previousUnit,
-                        onNext = viewModel::nextUnit,
-                        onOpenToc = { showTocSheet = true }
-                    )
-                }
-            }
-        }
+        contentWindowInsets = safeInsets.only(WindowInsetsSides.Horizontal)
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -694,7 +664,9 @@ fun ReaderScreen(
             AnimatedContent(
                 targetState = readerViewKey,
                 transitionSpec = FoliumMotion.contentTransition(),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(0f),
                 label = "reader_viewport_transition"
             ) { activeViewKey ->
                 when {
@@ -723,13 +695,17 @@ fun ReaderScreen(
                                 uiState = uiState,
                                 readingTheme = prefs.readingTheme,
                                 applyDarkFilter = prefs.readingTheme.isDark && prefs.pdfDarkFilter,
-                                showOcrButton = prefs.showReaderOcrButton && !showOcrCropOverlay,
-                                scale = pageScale,
-                                offset = pageOffset,
+                                showOcrButton = showChrome && prefs.showReaderOcrButton,
+                                showCropButton = showChrome && book?.section == LibrarySection.MANGA,
+                                showTextPill = showChrome,
+                                scaleProvider = { pageScale },
+                                offsetProvider = { pageOffset },
                                 onTransform = applyPageTransform,
                                 onDoubleTapZoom = togglePageDoubleTapZoom,
+                                onRevealChrome = revealReaderChrome,
                                 onSwitchToTextSelection = { viewModel.setPdfViewMode(PdfViewMode.TEXT) },
-                                onScanPageText = { uiState.pdfBitmap?.let(runBitmapOcr) }
+                                onScanPageText = { uiState.pdfBitmap?.let(runBitmapOcr) },
+                                onCropPagePanel = { uiState.pdfBitmap?.let(runBitmapCropOnly) }
                             )
                         } else {
                             PdfTextReflowViewer(
@@ -755,12 +731,15 @@ fun ReaderScreen(
                     activeViewKey == "cbz" -> {
                         CbzPageViewer(
                             uiState = uiState,
-                            showOcrButton = prefs.showReaderOcrButton && !showOcrCropOverlay,
-                            scale = pageScale,
-                            offset = pageOffset,
+                            showOcrButton = showChrome && prefs.showReaderOcrButton,
+                            showCropButton = showChrome,
+                            scaleProvider = { pageScale },
+                            offsetProvider = { pageOffset },
                             onTransform = applyPageTransform,
                             onDoubleTapZoom = togglePageDoubleTapZoom,
-                            onScanPageText = { uiState.cbzBitmap?.let(runBitmapOcr) }
+                            onRevealChrome = revealReaderChrome,
+                            onScanPageText = { uiState.cbzBitmap?.let(runBitmapOcr) },
+                            onCropPagePanel = { uiState.cbzBitmap?.let(runBitmapCropOnly) }
                         )
                     }
                     else -> {
@@ -782,8 +761,8 @@ fun ReaderScreen(
                                     contentPadding = PaddingValues(
                                         start = 24.dp,
                                         end = 24.dp,
-                                        top = 24.dp,
-                                        bottom = 48.dp
+                                        top = 96.dp,
+                                        bottom = 112.dp
                                     ),
                                     verticalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
@@ -825,6 +804,38 @@ fun ReaderScreen(
                 }
             }
 
+            // Invisible top/bottom reveal strips for scrollable text modes (behind CustomTapZoneOverlay)
+            if (!showChrome && !isOverlayOrSheetOpen && !isPageViewerMode && !uiState.isLoading && uiState.errorMessage == null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .zIndex(1f)
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(76.dp)
+                        .testTag("reader_reveal_top")
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = revealReaderChrome
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .zIndex(1f)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .height(76.dp)
+                        .testTag("reader_reveal_bottom")
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = revealReaderChrome
+                        )
+                )
+            }
+
             AnimatedVisibility(
                 visible = prefs.tapTurnPagesEnabled &&
                     prefs.hasSeenTapZonesGuide &&
@@ -834,7 +845,9 @@ fun ReaderScreen(
                     !showOcrCropOverlay,
                 enter = FoliumMotion.panelEnter,
                 exit = FoliumMotion.panelExit,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(2f)
             ) {
                 CustomTapZoneOverlay(
                     config = prefs.tapZoneConfig,
@@ -845,6 +858,238 @@ fun ReaderScreen(
                 )
             }
 
+            // Overlaid auto-hiding top bar (zero layout jump)
+            AnimatedVisibility(
+                visible = showChrome,
+                enter = fadeIn(tween(180, easing = FoliumMotion.EditorialDecelEasing)) +
+                    slideInVertically(tween(200, easing = FoliumMotion.EditorialDecelEasing)) { -it },
+                exit = fadeOut(tween(140, easing = FoliumMotion.EditorialExitEasing)) +
+                    slideOutVertically(tween(160, easing = FoliumMotion.EditorialExitEasing)) { -it },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(4f)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.96f))
+                        .windowInsetsPadding(safeInsets.only(WindowInsetsSides.Top))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("reader_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.back),
+                                modifier = Modifier.size(22.dp),
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp)
+                        ) {
+                            Text(
+                                text = book?.title ?: s.loading,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            val subtitle = when {
+                                isPdf -> "PDF · ${s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)}"
+                                isCbz -> "CBZ · ${s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)}"
+                                else -> {
+                                    val chTitle = uiState.epubBook?.chapters?.getOrNull(uiState.currentUnit)?.title
+                                    if (!chTitle.isNullOrBlank()) chTitle
+                                    else s.chapterShort(uiState.currentUnit + 1, uiState.totalUnits)
+                                }
+                            }
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (isPdf) {
+                            IconButton(
+                                onClick = { viewModel.togglePdfViewMode() },
+                                modifier = Modifier.testTag("toggle_pdf_mode_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.pdfViewMode == PdfViewMode.PAGE) {
+                                        FoliumIcons.Article
+                                    } else {
+                                        FoliumIcons.PictureAsPdf
+                                    },
+                                    contentDescription = if (uiState.pdfViewMode == PdfViewMode.PAGE) {
+                                        stringResource(R.string.pdf_text_mode)
+                                    } else {
+                                        stringResource(R.string.pdf_page_mode)
+                                    },
+                                    modifier = Modifier.size(21.dp),
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { viewModel.cycleReadingTheme() },
+                            modifier = Modifier.testTag("reader_dark_mode_button")
+                        ) {
+                            val themeIcon = when (prefs.readingTheme) {
+                                ReadingTheme.WHITE -> FoliumIcons.LightMode
+                                ReadingTheme.BLACK -> FoliumIcons.DarkMode
+                                ReadingTheme.AMOLED -> FoliumIcons.Contrast
+                            }
+                            Icon(
+                                imageVector = themeIcon,
+                                contentDescription = s.readingThemeName(prefs.readingTheme),
+                                modifier = Modifier.size(21.dp),
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { showAnnotationsSheet = true },
+                            modifier = Modifier.testTag("reader_annotations_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (uiState.annotations.isNotEmpty()) {
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ) {
+                                            Text("${uiState.annotations.size}")
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = FoliumIcons.BookmarkBorder,
+                                    contentDescription = stringResource(R.string.annotations),
+                                    modifier = Modifier.size(21.dp),
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { showSettingsSheet = true },
+                            modifier = Modifier.testTag("reader_settings_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (uiState.isExternalUnsaved) {
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = FoliumIcons.Tune,
+                                    contentDescription = if (uiState.isExternalUnsaved) {
+                                        "${s.settings} · ${s.externalUnsavedBadgeDesc}"
+                                    } else {
+                                        s.settings
+                                    },
+                                    modifier = Modifier.size(21.dp),
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+
+            // Overlaid auto-hiding bottom bar (zero layout jump)
+            AnimatedVisibility(
+                visible = showChrome,
+                enter = fadeIn(tween(180, easing = FoliumMotion.EditorialDecelEasing)) +
+                    slideInVertically(tween(200, easing = FoliumMotion.EditorialDecelEasing)) { it },
+                exit = fadeOut(tween(140, easing = FoliumMotion.EditorialExitEasing)) +
+                    slideOutVertically(tween(160, easing = FoliumMotion.EditorialExitEasing)) { it },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(4f)
+            ) {
+                val activeSelection = uiState.activeSelection
+                AnimatedContent(
+                    targetState = activeSelection,
+                    contentKey = { it != null },
+                    transitionSpec = FoliumMotion.contentTransition(),
+                    label = "reader_bottom_bar_transition"
+                ) { currentSelection ->
+                    if (currentSelection != null) {
+                        SelectionActionDock(
+                            selection = currentSelection,
+                            translatorPreference = prefs.translatorPreference,
+                            onGranularityChange = viewModel::setSelectionGranularity,
+                            onExpandLeft = viewModel::expandSelectionLeft,
+                            onShrinkLeft = viewModel::shrinkSelectionLeft,
+                            onShrinkRight = viewModel::shrinkSelectionRight,
+                            onExpandRight = viewModel::expandSelectionRight,
+                            onTranslate = { target ->
+                                handleTranslate(target, currentSelection.selectedText)
+                            },
+                            onAnnotate = {
+                                if (uiState.isExternalUnsaved) {
+                                    viewModel.showStatus(s.externalSaveRequiredMsg)
+                                } else {
+                                    viewModel.openAnnotationEditorForSelection()
+                                }
+                            },
+                            onCopy = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Folium", currentSelection.selectedText))
+                                viewModel.showStatus(s.copiedToClipboard)
+                            },
+                            onDismiss = viewModel::clearSelection
+                        )
+                    } else {
+                        ReaderBottomNavigator(
+                            currentUnit = uiState.currentUnit,
+                            totalUnits = uiState.totalUnits,
+                            unitLabel = if (isPdf || isCbz) s.pageShort(uiState.currentUnit + 1, uiState.totalUnits)
+                            else s.chapterShort(uiState.currentUnit + 1, uiState.totalUnits),
+                            onPrev = viewModel::previousUnit,
+                            onNext = viewModel::nextUnit,
+                            onOpenToc = { showTocSheet = true }
+                        )
+                    }
+                }
+            }
+
+            // Snackbar positioned cleanly above overlaid bottom bar
+            val snackbarBottomClearance by animateDpAsState(
+                targetValue = if (showChrome) 76.dp else 16.dp,
+                animationSpec = tween(190, easing = FoliumMotion.EditorialDecelEasing),
+                label = "snackbar_bottom_clearance"
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(5f)
+                    .navigationBarsPadding()
+                    .padding(bottom = snackbarBottomClearance)
+            )
+
             AnimatedVisibility(
                 visible = prefs.tapTurnPagesEnabled &&
                     !prefs.hasSeenTapZonesGuide &&
@@ -853,7 +1098,9 @@ fun ReaderScreen(
                     !showOcrCropOverlay,
                 enter = FoliumMotion.panelEnter,
                 exit = FoliumMotion.panelExit,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(6f)
             ) {
                 TapZoneEditorOverlay(
                     initialConfig = prefs.tapZoneConfig,
@@ -866,7 +1113,9 @@ fun ReaderScreen(
                 visible = showOcrCropOverlay,
                 enter = FoliumMotion.panelEnter,
                 exit = FoliumMotion.panelExit,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(7f)
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     OcrCropOverlay(
@@ -890,14 +1139,17 @@ fun ReaderScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         shadowElevation = 6.dp
                     ) {
-                        val controlsEnabled = cropRectPx != null && !isCloudTranslating
+                        val isCropMode = cropOverlayMode == CropOverlayMode.CROP
+                        val busy = if (isCropMode) isSavingCropOnly else isCloudTranslating
+                        val controlsEnabled = cropRectPx != null && !busy
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
-                                onClick = { showOcrCropOverlay = false },
+                                onClick = { if (!busy) showOcrCropOverlay = false },
+                                enabled = !busy,
                                 modifier = Modifier.testTag("ocr_crop_close_button")
                             ) {
                                 Icon(
@@ -909,7 +1161,7 @@ fun ReaderScreen(
                             }
 
                             androidx.compose.material3.Button(
-                                onClick = executeCropTranslate,
+                                onClick = if (isCropMode) executeCropSave else executeCropTranslate,
                                 enabled = controlsEnabled,
                                 shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
@@ -919,23 +1171,32 @@ fun ReaderScreen(
                                 ),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .testTag("ocr_crop_translate_button")
+                                    .testTag(if (isCropMode) "save_crop_confirm_button" else "ocr_crop_translate_button")
                             ) {
-                                if (isCloudTranslating) {
+                                if (busy) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
                                         color = MaterialTheme.colorScheme.onPrimary
                                     )
+                                    if (isCropMode) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = s.savingCropProgress,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 } else {
                                     Icon(
-                                        imageVector = FoliumIcons.Translate,
+                                        imageVector = if (isCropMode) FoliumIcons.Crop else FoliumIcons.Translate,
                                         contentDescription = null,
                                         modifier = Modifier.size(17.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = s.ocrTranslateImageLabel,
+                                        text = if (isCropMode) s.saveCropButton else s.ocrTranslateImageLabel,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -951,161 +1212,162 @@ fun ReaderScreen(
     }
 
     // Annotation Editor Sheet
-    if (uiState.showAnnotationEditor) {
-        AnnotationEditorSheet(
-            initialQuote = uiState.draftAnnotationText,
-            existingAnnotation = uiState.editingAnnotation,
-            onSave = viewModel::saveAnnotation,
-            onDelete = viewModel::deleteAnnotation,
-            onDismiss = viewModel::closeAnnotationEditor
-        )
-    }
+    AnnotationEditorSheet(
+        visible = uiState.showAnnotationEditor,
+        initialQuote = uiState.draftAnnotationText,
+        existingAnnotation = uiState.editingAnnotation,
+        onSave = viewModel::saveAnnotation,
+        onDelete = viewModel::deleteAnnotation,
+        onDismiss = viewModel::closeAnnotationEditor
+    )
 
     // Annotations List Sheet
-    if (showAnnotationsSheet) {
-        AnnotationsListSheet(
-            annotations = uiState.annotations,
-            onJumpToAnnotation = { ann ->
-                showAnnotationsSheet = false
-                viewModel.goToUnit(ann.unitIndex)
-                if (isPdf) viewModel.setPdfViewMode(PdfViewMode.TEXT)
-            },
-            onEditAnnotation = { ann ->
-                showAnnotationsSheet = false
-                viewModel.openEditAnnotation(ann)
-            },
-            onDeleteAnnotation = viewModel::deleteAnnotation,
-            onExportAnnotations = {
-                val exported = buildString {
-                    appendLine("# ${book?.title ?: "Anotaciones"}")
-                    appendLine()
-                    uiState.annotations.forEach { ann ->
-                        appendLine("- [${ann.unitLabel}] \"${ann.selectedText}\"")
-                        if (ann.note.isNotBlank()) appendLine("  Nota: ${ann.note}")
-                    }
+    AnnotationsListSheet(
+        visible = showAnnotationsSheet,
+        annotations = uiState.annotations,
+        onJumpToAnnotation = { ann ->
+            showAnnotationsSheet = false
+            viewModel.goToUnit(ann.unitIndex)
+            if (isPdf) viewModel.setPdfViewMode(PdfViewMode.TEXT)
+        },
+        onEditAnnotation = { ann ->
+            showAnnotationsSheet = false
+            viewModel.openEditAnnotation(ann)
+        },
+        onDeleteAnnotation = viewModel::deleteAnnotation,
+        onExportAnnotations = {
+            val exported = buildString {
+                appendLine("# ${book?.title ?: "Anotaciones"}")
+                appendLine()
+                uiState.annotations.forEach { ann ->
+                    appendLine("- [${ann.unitLabel}] \"${ann.selectedText}\"")
+                    if (ann.note.isNotBlank()) appendLine("  Nota: ${ann.note}")
                 }
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, exported)
-                }
-                context.startActivity(Intent.createChooser(shareIntent, s.exportAnnotations))
-            },
-            onAddPageNote = {
-                showAnnotationsSheet = false
-                if (uiState.isExternalUnsaved) {
-                    viewModel.showStatus(s.externalSaveRequiredMsg)
-                } else {
-                    viewModel.openNewPageNoteEditor()
-                }
-            },
-            onDismiss = { showAnnotationsSheet = false }
-        )
-    }
+            }
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, exported)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, s.exportAnnotations))
+        },
+        onAddPageNote = {
+            showAnnotationsSheet = false
+            if (uiState.isExternalUnsaved) {
+                viewModel.showStatus(s.externalSaveRequiredMsg)
+            } else {
+                viewModel.openNewPageNoteEditor()
+            }
+        },
+        onDismiss = { showAnnotationsSheet = false }
+    )
 
     // TOC Sheet
-    if (showTocSheet) {
-        val tocItems = if (isPdf || isCbz) {
+    val tocItems = remember(showTocSheet, isPdf, isCbz, uiState.totalUnits, uiState.epubBook, s) {
+        if (!showTocSheet) {
+            emptyList()
+        } else if (isPdf || isCbz) {
             (1..uiState.totalUnits).map { s.pageLabel(it) }
         } else {
             uiState.epubBook?.chapters?.mapIndexed { index, ch ->
                 ch.title.ifBlank { s.chapterLabel(index + 1) }
             }.orEmpty()
         }
-        TocSheet(
-            title = if (isPdf || isCbz) s.goToPageTitle else s.tocTitle,
-            items = tocItems,
-            currentIndex = uiState.currentUnit,
-            onSelectIndex = viewModel::goToUnit,
-            onDismiss = { showTocSheet = false }
-        )
     }
+    TocSheet(
+        visible = showTocSheet,
+        title = if (isPdf || isCbz) s.goToPageTitle else s.tocTitle,
+        items = tocItems,
+        currentIndex = uiState.currentUnit,
+        onSelectIndex = viewModel::goToUnit,
+        onDismiss = { showTocSheet = false }
+    )
 
     // Reader Settings Sheet
-    if (showSettingsSheet) {
-        val availability = remember(showSettingsSheet) { TranslatorLauncher.checkAvailability(context) }
-        ReaderSettingsSheet(
-            preferences = prefs,
-            isPdf = isPdf,
-            isCbz = isCbz,
-            isFavorite = book?.isFavorite == true,
-            availability = availability,
-            onToggleFavorite = viewModel::toggleFavorite,
-            onSelectReadingTheme = viewModel::setReadingTheme,
-            onTogglePdfDarkFilter = viewModel::setPdfDarkFilter,
-            onToggleTapTurnPages = viewModel::setTapTurnPagesEnabled,
-            onTransparencyChange = viewModel::setTapZoneTransparency,
-            onShowTapZonesGuide = {
-                viewModel.resetTapZonesGuide()
-                showSettingsSheet = false
-            },
-            onAdjustFontSize = viewModel::adjustFontSize,
-            onSetLineHeight = viewModel::setLineHeight,
-            onOpenTranslatorPicker = {
-                showSettingsSheet = false
-                showTranslatorSheet = true
-            },
-            onToggleShowReaderOcrButton = viewModel::setShowReaderOcrButton,
-            isExternalUnsaved = uiState.isExternalUnsaved,
-            onOpenSaveExternal = {
-                showSettingsSheet = false
-                saveExternalError = null
-                viewModel.loadExistingMangaTargets()
-                showSaveExternalSheet = true
-            },
-            onDismiss = { showSettingsSheet = false }
-        )
-    }
+    ReaderSettingsSheet(
+        visible = showSettingsSheet,
+        preferences = prefs,
+        isPdf = isPdf,
+        isCbz = isCbz,
+        isFavorite = book?.isFavorite == true,
+        availability = cachedAvailability,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onSelectReadingTheme = viewModel::setReadingTheme,
+        onTogglePdfDarkFilter = viewModel::setPdfDarkFilter,
+        onToggleTapTurnPages = viewModel::setTapTurnPagesEnabled,
+        onTransparencyChange = viewModel::setTapZoneTransparency,
+        onShowTapZonesGuide = {
+            viewModel.resetTapZonesGuide()
+            showSettingsSheet = false
+        },
+        onAdjustFontSize = viewModel::adjustFontSize,
+        onSetLineHeight = viewModel::setLineHeight,
+        onOpenTranslatorPicker = {
+            showSettingsSheet = false
+            showTranslatorSheet = true
+        },
+        onToggleShowReaderOcrButton = viewModel::setShowReaderOcrButton,
+        isExternalUnsaved = uiState.isExternalUnsaved,
+        onOpenSaveExternal = {
+            showSettingsSheet = false
+            saveExternalError = null
+            viewModel.loadExistingMangaTargets()
+            showSaveExternalSheet = true
+        },
+        onDismiss = { showSettingsSheet = false }
+    )
 
     // Save External Document Sheet
-    if (showSaveExternalSheet && uiState.isExternalUnsaved) {
-        val extFormat = uiState.externalFormat ?: book?.documentFormat ?: DocumentFormat.CBZ
-        SaveExternalDocumentSheet(
-            initialBaseName = uiState.externalDisplayBaseName.ifBlank { book?.title.orEmpty() },
-            format = extFormat,
-            existingMangaTargets = uiState.existingMangaTargets,
-            isSaving = uiState.isSavingExternal,
-            errorMessage = saveExternalError,
-            onSave = { renamedBaseName, section, attachToSeriesName ->
-                saveExternalError = null
-                viewModel.saveExternalToLibrary(
-                    renamedBaseName = renamedBaseName,
-                    section = section,
-                    attachToSeriesName = attachToSeriesName,
-                    onSaved = { newBookId, resumeUnit ->
-                        showSaveExternalSheet = false
-                        onExternalSaved(newBookId, resumeUnit)
-                    },
-                    onError = { err ->
-                        saveExternalError = err
-                    }
-                )
-            },
-            onDismiss = {
-                if (!uiState.isSavingExternal) {
+    val extFormat = uiState.externalFormat ?: book?.documentFormat ?: DocumentFormat.CBZ
+    SaveExternalDocumentSheet(
+        visible = showSaveExternalSheet && uiState.isExternalUnsaved,
+        initialBaseName = uiState.externalDisplayBaseName.ifBlank { book?.title.orEmpty() },
+        format = extFormat,
+        existingMangaTargets = uiState.existingMangaTargets,
+        isSaving = uiState.isSavingExternal,
+        errorMessage = saveExternalError,
+        onSave = { renamedBaseName, section, attachToSeriesName ->
+            saveExternalError = null
+            viewModel.saveExternalToLibrary(
+                renamedBaseName = renamedBaseName,
+                section = section,
+                attachToSeriesName = attachToSeriesName,
+                onSaved = { newBookId, resumeUnit ->
                     showSaveExternalSheet = false
-                    saveExternalError = null
+                    onExternalSaved(newBookId, resumeUnit)
+                },
+                onError = { err ->
+                    saveExternalError = err
                 }
+            )
+        },
+        onDismiss = {
+            if (!uiState.isSavingExternal) {
+                showSaveExternalSheet = false
+                saveExternalError = null
             }
-        )
-    }
+        }
+    )
 
     // Translator Settings Sheet
-    if (showTranslatorSheet) {
-        val availability = remember(showTranslatorSheet) { TranslatorLauncher.checkAvailability(context) }
-        TranslatorSettingsSheet(
-            currentPreference = prefs.translatorPreference,
-            availability = availability,
-            onSelectPreference = {
-                viewModel.setTranslatorPreference(it)
-                showTranslatorSheet = false
-            },
-            onDismiss = { showTranslatorSheet = false }
-        )
-    }
+    TranslatorSettingsSheet(
+        visible = showTranslatorSheet,
+        currentPreference = prefs.translatorPreference,
+        availability = cachedAvailability,
+        onSelectPreference = {
+            viewModel.setTranslatorPreference(it)
+            showTranslatorSheet = false
+        },
+        onDismiss = { showTranslatorSheet = false }
+    )
 
     // Missing translator fallback dialog
     missingTranslatorPrompt?.let { (target, text) ->
-        val availability = remember(missingTranslatorPrompt) { TranslatorLauncher.checkAvailability(context) }
+        val availability by produceState(
+            initialValue = cachedAvailability,
+            key1 = missingTranslatorPrompt
+        ) {
+            value = withContext(Dispatchers.IO) { TranslatorLauncher.checkAvailability(context) }
+        }
         val otherInstalled = when (target) {
             TranslatorTarget.DEEPL -> if (availability.googleInstalled) TranslatorTarget.GOOGLE_TRANSLATE else null
             TranslatorTarget.GOOGLE_TRANSLATE -> if (availability.deeplInstalled) TranslatorTarget.DEEPL else null
@@ -1137,44 +1399,49 @@ fun ReaderScreen(
     // OCR Crop Viewfinder Sheet removed in favor of on-screen overlay
 
     // Cloud image translation sheet (Gemini vision via Firebase AI Logic)
-    if (showCloudTranslateSheet) {
-        val usingCustomKey = remember(showCloudTranslateSheet) { UserGeminiKeyStore.hasKey(context) }
-        CloudTranslationSheet(
-            isTranslating = isCloudTranslating,
-            stage = cloudStage,
-            targetLanguageCode = cloudTargetLang,
-            translatedText = cloudTranslatedText,
-            errorMessage = cloudErrorMessage,
-            noTextDetected = cloudNoTextDetected,
-            usingCustomKey = usingCustomKey,
-            isSavingFavorite = isSavingCloudFavorite,
-            isFavoriteSaved = isCloudFavoriteSaved,
-            onSelectTargetLanguage = { newLang ->
-                cloudTargetLang = newLang
-                retranslateLastCrop(newLang)
-            },
-            onRetry = { retranslateLastCrop(cloudTargetLang) },
-            onSaveFavorite = saveLastCropFavorite,
-            onCopy = { text ->
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Folium", text))
-                viewModel.showStatus(s.copiedToClipboard)
-            },
-            onAnnotate = { text ->
-                cloudTranslateJob?.cancel()
-                showCloudTranslateSheet = false
-                if (uiState.isExternalUnsaved) {
-                    viewModel.showStatus(s.externalSaveRequiredMsg)
-                } else {
-                    viewModel.openAnnotationEditorWithText(text)
-                }
-            },
-            onDismiss = {
-                cloudTranslateJob?.cancel()
-                showCloudTranslateSheet = false
-            }
-        )
+    val usingCustomKey by produceState(initialValue = false, key1 = showCloudTranslateSheet) {
+        value = if (showCloudTranslateSheet) {
+            withContext(Dispatchers.IO) { UserGeminiKeyStore.hasKey(context) }
+        } else {
+            false
+        }
     }
+    CloudTranslationSheet(
+        visible = showCloudTranslateSheet,
+        isTranslating = isCloudTranslating,
+        stage = cloudStage,
+        targetLanguageCode = cloudTargetLang,
+        translatedText = cloudTranslatedText,
+        errorMessage = cloudErrorMessage,
+        noTextDetected = cloudNoTextDetected,
+        usingCustomKey = usingCustomKey,
+        isSavingFavorite = isSavingCloudFavorite,
+        isFavoriteSaved = isCloudFavoriteSaved,
+        onSelectTargetLanguage = { newLang ->
+            cloudTargetLang = newLang
+            retranslateLastCrop(newLang)
+        },
+        onRetry = { retranslateLastCrop(cloudTargetLang) },
+        onSaveFavorite = saveLastCropFavorite,
+        onCopy = { text ->
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Folium", text))
+            viewModel.showStatus(s.copiedToClipboard)
+        },
+        onAnnotate = { text ->
+            cloudTranslateJob?.cancel()
+            showCloudTranslateSheet = false
+            if (uiState.isExternalUnsaved) {
+                viewModel.showStatus(s.externalSaveRequiredMsg)
+            } else {
+                viewModel.openAnnotationEditorWithText(text)
+            }
+        },
+        onDismiss = {
+            cloudTranslateJob?.cancel()
+            showCloudTranslateSheet = false
+        }
+    )
 
     // One-time (or until "Don't remind me again") pop-up explaining Start/End selection buttons
     if (uiState.activeSelection?.let { it.blockIndex >= 0 } == true &&
@@ -1192,21 +1459,26 @@ fun ReaderScreen(
         )
     }
     }
+    }
 }
 
 @Composable
 private fun CbzPageViewer(
     uiState: ReaderUiState,
     showOcrButton: Boolean,
-    scale: Float,
-    offset: Offset,
+    showCropButton: Boolean,
+    scaleProvider: () -> Float,
+    offsetProvider: () -> Offset,
     onTransform: (Offset, Float) -> Unit,
     onDoubleTapZoom: () -> Unit,
-    onScanPageText: () -> Unit
+    onRevealChrome: () -> Unit,
+    onScanPageText: () -> Unit,
+    onCropPagePanel: () -> Unit
 ) {
     val s = LocalFolioStrings.current
     val latestOnTransform by rememberUpdatedState(onTransform)
     val latestOnDoubleTapZoom by rememberUpdatedState(onDoubleTapZoom)
+    val latestOnRevealChrome by rememberUpdatedState(onRevealChrome)
 
     Box(
         modifier = Modifier
@@ -1220,66 +1492,124 @@ private fun CbzPageViewer(
             }
             .pointerInput(uiState.currentUnit) {
                 detectTapGestures(
+                    onTap = { tapOffset ->
+                        val h = size.height.toFloat()
+                        if (h > 0f && (tapOffset.y <= h * 0.22f || tapOffset.y >= h * 0.78f)) {
+                            latestOnRevealChrome()
+                        }
+                    },
                     onDoubleTap = { latestOnDoubleTapZoom() }
                 )
             }
     ) {
         val bitmap = uiState.cbzBitmap
-        if (uiState.isCbzPageLoading && bitmap == null) {
+        val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
+        if (uiState.isCbzPageLoading && imageBitmap == null) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center),
                 color = MaterialTheme.colorScheme.primary
             )
-        } else if (bitmap != null) {
+        } else if (imageBitmap != null) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = imageBitmap,
                 contentDescription = s.pageLabel(uiState.currentUnit + 1),
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 4.dp, vertical = 6.dp)
                     .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
+                        val sVal = scaleProvider()
+                        val offVal = offsetProvider()
+                        scaleX = sVal
+                        scaleY = sVal
+                        translationX = offVal.x
+                        translationY = offVal.y
                     }
             )
         }
 
-        AnimatedVisibility(
-            visible = showOcrButton && bitmap != null,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
+        val pillEnter = remember {
+            fadeIn(tween(170, easing = FoliumMotion.EditorialDecelEasing)) +
+                slideInVertically(tween(190, easing = FoliumMotion.EditorialDecelEasing)) { it / 2 }
+        }
+        val pillExit = remember {
+            fadeOut(tween(130, easing = FoliumMotion.EditorialExitEasing)) +
+                slideOutVertically(tween(140, easing = FoliumMotion.EditorialExitEasing)) { it / 2 }
+        }
+
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(16.dp)
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 78.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(MaterialTheme.shapes.medium)
-                    .clickable(onClick = onScanPageText)
-                    .testTag("cbz_scan_ocr_pill"),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            AnimatedVisibility(
+                visible = showCropButton && imageBitmap != null,
+                enter = pillEnter,
+                exit = pillExit
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable(onClick = onCropPagePanel)
+                        .testTag("cbz_crop_panel_pill"),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    Icon(
-                        imageVector = FoliumIcons.Translate,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = s.ocrActionLabel,
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = FoliumIcons.Crop,
+                            contentDescription = s.cropPanelActionLabel,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = s.cropPanelActionLabel,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showOcrButton && imageBitmap != null,
+                enter = pillEnter,
+                exit = pillExit
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable(onClick = onScanPageText)
+                        .testTag("cbz_scan_ocr_pill"),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = FoliumIcons.Translate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = s.ocrActionLabel,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
         }
@@ -1292,15 +1622,21 @@ private fun PdfPageViewer(
     readingTheme: ReadingTheme,
     applyDarkFilter: Boolean,
     showOcrButton: Boolean,
-    scale: Float,
-    offset: Offset,
+    showCropButton: Boolean,
+    showTextPill: Boolean,
+    scaleProvider: () -> Float,
+    offsetProvider: () -> Offset,
     onTransform: (Offset, Float) -> Unit,
     onDoubleTapZoom: () -> Unit,
+    onRevealChrome: () -> Unit,
     onSwitchToTextSelection: () -> Unit,
-    onScanPageText: () -> Unit
+    onScanPageText: () -> Unit,
+    onCropPagePanel: () -> Unit
 ) {
+    val s = LocalFolioStrings.current
     val latestOnTransform by rememberUpdatedState(onTransform)
     val latestOnDoubleTapZoom by rememberUpdatedState(onDoubleTapZoom)
+    val latestOnRevealChrome by rememberUpdatedState(onRevealChrome)
 
     Box(
         modifier = Modifier
@@ -1314,17 +1650,24 @@ private fun PdfPageViewer(
             }
             .pointerInput(uiState.currentUnit) {
                 detectTapGestures(
+                    onTap = { tapOffset ->
+                        val h = size.height.toFloat()
+                        if (h > 0f && (tapOffset.y <= h * 0.22f || tapOffset.y >= h * 0.78f)) {
+                            latestOnRevealChrome()
+                        }
+                    },
                     onDoubleTap = { latestOnDoubleTapZoom() }
                 )
             }
     ) {
         val bitmap = uiState.pdfBitmap
-        if (uiState.isPdfPageLoading && bitmap == null) {
+        val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
+        if (uiState.isPdfPageLoading && imageBitmap == null) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center),
                 color = MaterialTheme.colorScheme.primary
             )
-        } else if (bitmap != null) {
+        } else if (imageBitmap != null) {
             val activePdfFilter = when {
                 !applyDarkFilter -> null
                 readingTheme == ReadingTheme.AMOLED -> ColorFilter.colorMatrix(AmoledPdfMatrix)
@@ -1332,7 +1675,7 @@ private fun PdfPageViewer(
                 else -> null
             }
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = imageBitmap,
                 contentDescription = "Página ${uiState.currentUnit + 1}",
                 contentScale = ContentScale.Fit,
                 colorFilter = activePdfFilter,
@@ -1340,26 +1683,68 @@ private fun PdfPageViewer(
                     .fillMaxSize()
                     .padding(12.dp)
                     .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
+                        val sVal = scaleProvider()
+                        val offVal = offsetProvider()
+                        scaleX = sVal
+                        scaleY = sVal
+                        translationX = offVal.x
+                        translationY = offVal.y
                     }
             )
+        }
+
+        val pillEnter = remember {
+            fadeIn(tween(170, easing = FoliumMotion.EditorialDecelEasing)) +
+                slideInVertically(tween(190, easing = FoliumMotion.EditorialDecelEasing)) { it / 2 }
+        }
+        val pillExit = remember {
+            fadeOut(tween(130, easing = FoliumMotion.EditorialExitEasing)) +
+                slideOutVertically(tween(140, easing = FoliumMotion.EditorialExitEasing)) { it / 2 }
         }
 
         // Crisp matte pills for OCR image scan + text selection on this PDF page
         Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(16.dp),
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 78.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AnimatedVisibility(
-                visible = showOcrButton && bitmap != null,
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 }
+                visible = showCropButton && imageBitmap != null,
+                enter = pillEnter,
+                exit = pillExit
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable(onClick = onCropPagePanel)
+                        .testTag("pdf_crop_panel_pill"),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = FoliumIcons.Crop,
+                            contentDescription = s.cropPanelActionLabel,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showOcrButton && imageBitmap != null,
+                enter = pillEnter,
+                exit = pillExit
             ) {
                 Surface(
                     modifier = Modifier
@@ -1379,12 +1764,12 @@ private fun PdfPageViewer(
                     ) {
                         Icon(
                             imageVector = FoliumIcons.Translate,
-                            contentDescription = LocalFolioStrings.current.ocrActionLabel,
+                            contentDescription = s.ocrActionLabel,
                             modifier = Modifier.size(18.dp)
                         )
                         if (uiState.pdfPageParagraphs.isEmpty()) {
                             Text(
-                                text = LocalFolioStrings.current.ocrActionLabel,
+                                text = s.ocrActionLabel,
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
@@ -1393,9 +1778,9 @@ private fun PdfPageViewer(
             }
 
             AnimatedVisibility(
-                visible = uiState.pdfPageParagraphs.isNotEmpty(),
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 }
+                visible = showTextPill && uiState.pdfPageParagraphs.isNotEmpty(),
+                enter = pillEnter,
+                exit = pillExit
             ) {
                 Surface(
                     modifier = Modifier
@@ -1418,7 +1803,7 @@ private fun PdfPageViewer(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = LocalFolioStrings.current.selectTextPill,
+                            text = s.selectTextPill,
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -1480,8 +1865,8 @@ private fun PdfTextReflowViewer(
                 contentPadding = PaddingValues(
                     start = 24.dp,
                     end = 24.dp,
-                    top = 20.dp,
-                    bottom = 48.dp
+                    top = 96.dp,
+                    bottom = 112.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {

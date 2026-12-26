@@ -1,32 +1,42 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -41,20 +51,31 @@ import android.net.Uri
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppTheme
 import com.example.data.model.LibraryViewMode
@@ -63,9 +84,9 @@ import com.example.data.model.TranslatorPreference
 import com.example.reader.TranslatorAvailability
 import com.example.reader.TranslatorTarget
 import com.example.ui.i18n.LocalFolioStrings
+import com.example.ui.theme.FoliumMotion
 import com.example.ui.theme.MatteObsidian
 import com.example.ui.theme.MattePaper
-import com.example.ui.theme.MossPaper
 
 @Composable
 fun MatteFormatBadge(
@@ -83,34 +104,6 @@ fun MatteFormatBadge(
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-        )
-    }
-}
-
-@Composable
-fun MatteOutlineChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clip(MaterialTheme.shapes.small)
-            .clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.small,
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        )
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
         )
     }
 }
@@ -137,15 +130,10 @@ fun MatteThemeSelector(
         ) {
             AppTheme.entries.forEach { theme ->
                 val isSelected = theme == currentTheme
-                val swatch = when (theme) {
-                    AppTheme.LIGHT -> MattePaper
-                    AppTheme.MOSS -> MossPaper
-                    AppTheme.DARK -> MatteObsidian
-                }
                 val swatchBorder = when (theme) {
                     AppTheme.LIGHT -> Color(0xFFBFB9AE)
-                    AppTheme.MOSS -> Color(0xFF8A9A82)
                     AppTheme.DARK -> Color(0xFF474540)
+                    AppTheme.AUTO -> Color(0xFF837F77)
                 }
                 Surface(
                     modifier = Modifier
@@ -169,13 +157,36 @@ fun MatteThemeSelector(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(13.dp)
-                                .clip(CircleShape)
-                                .background(swatch)
-                                .border(1.dp, swatchBorder, CircleShape)
-                        )
+                        if (theme == AppTheme.AUTO) {
+                            Row(
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .clip(CircleShape)
+                                    .border(1.dp, swatchBorder, CircleShape)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxSize()
+                                        .background(MattePaper)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxSize()
+                                        .background(MatteObsidian)
+                                )
+                            }
+                        } else {
+                            val swatch = if (theme == AppTheme.LIGHT) MattePaper else MatteObsidian
+                            Box(
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                                    .border(1.dp, swatchBorder, CircleShape)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = s.themeName(theme),
@@ -305,9 +316,175 @@ fun MatteGesturesSection(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Calm, GPU-driven modal sheet overlay shared by Folium settings sheets so opening,
+ * tapping outside on the scrim, dragging down, or switching sheets all animate smoothly
+ * at 60-120Hz without abrupt Material Dialog pop-outs.
+ */
+@Composable
+fun FoliumSmoothBottomSheet(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    maxWidth: Dp = 600.dp,
+    zIndex: Float = 20f,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var isMounted by remember { mutableStateOf(visible) }
+    if (visible && !isMounted) {
+        isMounted = true
+    }
+
+    val progress = remember { Animatable(if (visible) 1f else 0f) }
+    val dragOffsetPx = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            isMounted = true
+            dragOffsetPx.snapTo(0f)
+            if (sheetHeightPx <= 0f) {
+                withFrameNanos { }
+            }
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = FoliumMotion.SheetEnterSpring
+            )
+        } else if (isMounted) {
+            if (dragOffsetPx.value > 0f && sheetHeightPx > 0f) {
+                val effective = (progress.value - dragOffsetPx.value / sheetHeightPx).coerceIn(0f, 1f)
+                progress.snapTo(effective)
+                dragOffsetPx.snapTo(0f)
+            }
+            progress.animateTo(
+                targetValue = 0f,
+                animationSpec = FoliumMotion.SheetExitTween
+            )
+            isMounted = false
+        }
+    }
+
+    if (!isMounted) return
+
+    BackHandler(enabled = visible) {
+        latestOnDismiss()
+    }
+
+    val scrimColor = MaterialTheme.colorScheme.scrim
+    val scrimInteraction = remember { MutableInteractionSource() }
+    val sheetTapConsumer = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .zIndex(zIndex),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        // Scrim layer: pure drawBehind alpha fade + tap-outside dismiss
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val h = sheetHeightPx.coerceAtLeast(1f)
+                    val effective = (progress.value - dragOffsetPx.value / h).coerceIn(0f, 1f)
+                    if (effective > 0.001f) {
+                        drawRect(color = scrimColor, alpha = 0.48f * effective)
+                    }
+                }
+                .then(
+                    if (visible) {
+                        Modifier.clickable(
+                            interactionSource = scrimInteraction,
+                            indication = null,
+                            onClick = { latestOnDismiss() }
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+        )
+
+        Surface(
+            modifier = Modifier
+                .statusBarsPadding()
+                .padding(top = 12.dp)
+                .widthIn(max = maxWidth)
+                .fillMaxWidth()
+                .onSizeChanged { size ->
+                    sheetHeightPx = size.height.toFloat()
+                }
+                .graphicsLayer {
+                    val h = sheetHeightPx
+                    if (h <= 0f) {
+                        alpha = 0f
+                    } else {
+                        alpha = 1f
+                        translationY = ((1f - progress.value) * h + dragOffsetPx.value).coerceAtLeast(0f)
+                    }
+                }
+                .clickable(
+                    interactionSource = sheetTapConsumer,
+                    indication = null,
+                    onClick = {}
+                ),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .draggable(
+                            enabled = visible,
+                            orientation = Orientation.Vertical,
+                            state = rememberDraggableState { delta ->
+                                val next = (dragOffsetPx.value + delta).coerceAtLeast(0f)
+                                scope.launch { dragOffsetPx.snapTo(next) }
+                            },
+                            onDragStopped = { velocity ->
+                                val h = sheetHeightPx.coerceAtLeast(1f)
+                                if (dragOffsetPx.value > h * 0.24f || velocity > 900f) {
+                                    latestOnDismiss()
+                                } else {
+                                    scope.launch {
+                                        dragOffsetPx.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = FoliumMotion.SheetEnterSpring
+                                        )
+                                    }
+                                }
+                            }
+                        )
+                        .padding(top = 12.dp, bottom = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    )
+                }
+
+                content()
+            }
+        }
+    }
+}
+
 @Composable
 fun LibrarySettingsSheet(
+    visible: Boolean,
     preferences: ReaderPreferences,
     availability: TranslatorAvailability,
     foliumFolderPath: String,
@@ -332,16 +509,14 @@ fun LibrarySettingsSheet(
     var showCustomKeyDialog by remember { mutableStateOf(false) }
     var showConfirmClearKeyDialog by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+    FoliumSmoothBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -842,9 +1017,9 @@ fun LibrarySettingsSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TranslatorSettingsSheet(
+    visible: Boolean,
     currentPreference: TranslatorPreference,
     availability: TranslatorAvailability,
     onSelectPreference: (TranslatorPreference) -> Unit,
@@ -852,15 +1027,14 @@ fun TranslatorSettingsSheet(
 ) {
     val s = LocalFolioStrings.current
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+    FoliumSmoothBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

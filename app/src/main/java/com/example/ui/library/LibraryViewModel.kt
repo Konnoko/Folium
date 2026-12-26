@@ -2,6 +2,8 @@ package com.example.ui.library
 
 import android.app.Application
 import android.net.Uri
+import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -9,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.FolioDatabase
 import com.example.data.local.FolioRepository
 import com.example.data.local.PreferencesRepository
+import com.example.data.model.AnnotationKind
 import com.example.data.model.AnnotationWithBook
 import com.example.data.model.AppLanguage
 import com.example.data.model.BookEntity
@@ -18,34 +21,44 @@ import com.example.data.model.LibrarySection
 import com.example.data.model.LibraryViewMode
 import com.example.data.model.ReaderPreferences
 import com.example.data.model.TranslatorPreference
-import android.util.Log
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class LibraryFilter {
     ALL,
     BOOKS,
-    MANGA,
-    FAVORITES,
-    ANNOTATED
+    MANGA
 }
 
 enum class BooksSubFilter {
     ALL,
     PDF,
-    EPUB
+    EPUB,
+    NOTES
 }
 
+@Immutable
 data class LibraryUiState(
     val books: List<BookWithAnnotationCount> = emptyList(),
-    val notes: List<AnnotationWithBook> = emptyList(),
+    val favoriteBooks: List<BookWithAnnotationCount> = emptyList(),
+    val displayItems: List<LibraryDisplayItem> = emptyList(),
+    val favoriteDisplayItems: List<LibraryDisplayItem> = emptyList(),
+    val allDisplayItems: List<LibraryDisplayItem> = emptyList(),
+    val booksDisplayItems: List<LibraryDisplayItem> = emptyList(),
+    val mangaDisplayItems: List<LibraryDisplayItem> = emptyList(),
+    val bookNotes: List<AnnotationWithBook> = emptyList(),
+    val mangaTranslations: List<AnnotationWithBook> = emptyList(),
+    val mangaCrops: List<AnnotationWithBook> = emptyList(),
     val selectedFilter: LibraryFilter = LibraryFilter.ALL,
     val booksSubFilter: BooksSubFilter = BooksSubFilter.ALL,
     val searchQuery: String = "",
@@ -65,11 +78,12 @@ class LibraryViewModel(
     private val isImportingFlow = MutableStateFlow(false)
     private val statusMessageFlow = MutableStateFlow<String?>(null)
 
-    val preferences: StateFlow<ReaderPreferences> = preferencesRepository.preferences
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ReaderPreferences())
-
     val loadedPreferences: StateFlow<ReaderPreferences?> = preferencesRepository.preferences
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val preferences: StateFlow<ReaderPreferences> = loadedPreferences
+        .map { it ?: ReaderPreferences() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ReaderPreferences())
 
     val uiState: StateFlow<LibraryUiState> = combine(
         combine(repository.booksWithCounts, repository.allAnnotationsWithBooks) { books, notes ->
@@ -79,55 +93,111 @@ class LibraryViewModel(
         searchQueryFlow,
         isImportingFlow,
         statusMessageFlow
-    ) { (allBooks, allNotes), (filter, subFilter), query, importing, message ->
-        val filteredBooks = allBooks.filter { item ->
-            val matchesFilter = when (filter) {
-                LibraryFilter.ALL -> true
-                LibraryFilter.BOOKS -> {
-                    item.book.section == LibrarySection.BOOKS && when (subFilter) {
-                        BooksSubFilter.ALL -> true
-                        BooksSubFilter.PDF -> item.book.documentFormat == DocumentFormat.PDF
-                        BooksSubFilter.EPUB -> item.book.documentFormat == DocumentFormat.EPUB
-                    }
-                }
-                LibraryFilter.MANGA -> item.book.section == LibrarySection.MANGA
-                LibraryFilter.FAVORITES -> item.book.isFavorite
-                LibraryFilter.ANNOTATED -> item.annotationCount > 0
-            }
-            val matchesQuery = query.isBlank() ||
+    ) { (allBooks, allAnnotations), (filter, subFilter), query, importing, message ->
+        val matchesBookQuery: (BookWithAnnotationCount) -> Boolean = { item ->
+            query.isBlank() ||
                 item.book.title.contains(query, ignoreCase = true) ||
                 item.book.author.contains(query, ignoreCase = true)
-            matchesFilter && matchesQuery
         }
-        val filteredNotes = allNotes.filter { item ->
+
+        val matchingAllBooks = allBooks.filter(matchesBookQuery)
+        val allFavoritesRaw = matchingAllBooks.filter { it.book.isFavorite }
+        val allNonFavoritesRaw = matchingAllBooks.filter { !it.book.isFavorite }
+        val booksFilteredRaw = matchingAllBooks.filter { item ->
+            item.book.section == LibrarySection.BOOKS && when (subFilter) {
+                BooksSubFilter.ALL -> true
+                BooksSubFilter.PDF -> item.book.documentFormat == DocumentFormat.PDF
+                BooksSubFilter.EPUB -> item.book.documentFormat == DocumentFormat.EPUB
+                BooksSubFilter.NOTES -> false
+            }
+        }
+        val mangaFilteredRaw = matchingAllBooks.filter { it.book.section == LibrarySection.MANGA }
+
+        val groupedFavorites = MangaSeriesGrouper.groupManga(allFavoritesRaw, shouldGroupManga = true)
+        val groupedAll = MangaSeriesGrouper.groupManga(allNonFavoritesRaw, shouldGroupManga = true)
+        val groupedBooks = MangaSeriesGrouper.groupManga(booksFilteredRaw, shouldGroupManga = false)
+        val groupedManga = MangaSeriesGrouper.groupManga(mangaFilteredRaw, shouldGroupManga = true)
+
+        val favoriteBooks = if (filter == LibraryFilter.ALL) allFavoritesRaw else emptyList()
+        val filteredBooks = when (filter) {
+            LibraryFilter.ALL -> allNonFavoritesRaw
+            LibraryFilter.BOOKS -> booksFilteredRaw
+            LibraryFilter.MANGA -> mangaFilteredRaw
+        }
+        val groupedDisplay = when (filter) {
+            LibraryFilter.ALL -> groupedAll
+            LibraryFilter.BOOKS -> groupedBooks
+            LibraryFilter.MANGA -> groupedManga
+        }
+
+        val matchesAnnotationQuery: (AnnotationWithBook) -> Boolean = { item ->
             query.isBlank() ||
                 item.annotation.selectedText.contains(query, ignoreCase = true) ||
                 item.annotation.note.contains(query, ignoreCase = true) ||
-                item.book.title.contains(query, ignoreCase = true) ||
-                item.book.author.contains(query, ignoreCase = true)
+                item.displayTitle.contains(query, ignoreCase = true) ||
+                item.annotation.unitLabel.contains(query, ignoreCase = true) ||
+                item.book?.author?.contains(query, ignoreCase = true) == true
         }
+
+        val bookNotes = allAnnotations.filter { item ->
+            val kind = item.annotation.annotationKind
+            val isBookFormat = item.displayFormat == DocumentFormat.PDF || item.displayFormat == DocumentFormat.EPUB
+            val isBookSection = item.displaySection == LibrarySection.BOOKS
+            kind == AnnotationKind.NOTE && isBookFormat && isBookSection && matchesAnnotationQuery(item)
+        }
+
+        val mangaTranslations = allAnnotations.filter { item ->
+            val kind = item.annotation.annotationKind
+            val isTranslation = kind == AnnotationKind.TRANSLATION ||
+                (kind == AnnotationKind.NOTE && item.displaySection == LibrarySection.MANGA)
+            isTranslation && matchesAnnotationQuery(item)
+        }
+
+        val mangaCrops = allAnnotations.filter { item ->
+            item.annotation.annotationKind == AnnotationKind.CROP && matchesAnnotationQuery(item)
+        }
+
         LibraryUiState(
             books = filteredBooks,
-            notes = filteredNotes,
+            favoriteBooks = favoriteBooks,
+            displayItems = groupedDisplay,
+            favoriteDisplayItems = groupedFavorites,
+            allDisplayItems = groupedAll,
+            booksDisplayItems = groupedBooks,
+            mangaDisplayItems = groupedManga,
+            bookNotes = bookNotes,
+            mangaTranslations = mangaTranslations,
+            mangaCrops = mangaCrops,
             selectedFilter = filter,
             booksSubFilter = subFilter,
             searchQuery = query,
             isImporting = importing,
             statusMessage = message
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
 
     private val startupExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Log.e("FoliumStartup", "Recovered from startup error", throwable)
     }
+    private val launchMaintenanceStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
     init {
         viewModelScope.launch(startupExceptionHandler) {
             runCatching { repository.ensureStarterLibrarySeeded() }
                 .onFailure { Log.e("FoliumStartup", "Starter seeding failed", it) }
+        }
+    }
 
-            // Defer non-critical disk maintenance past the launch animation & initial frame
-            delay(450L)
+    /**
+     * Triggered once the cold-launch animation finishes so disk I/O, cover backfill,
+     * and folder scanning never compete with startup frames or the first tab switch.
+     */
+    fun onLaunchAnimationComplete() {
+        if (!launchMaintenanceStarted.compareAndSet(false, true)) return
+        viewModelScope.launch(startupExceptionHandler) {
+            delay(350L)
             runCatching { repository.runDeferredStartupMaintenance() }
                 .onFailure { Log.e("FoliumStartup", "Deferred maintenance failed", it) }
 
@@ -148,9 +218,6 @@ class LibraryViewModel(
     }
 
     fun setFilter(filter: LibraryFilter) {
-        if (filter == LibraryFilter.BOOKS && filterFlow.value != LibraryFilter.BOOKS) {
-            booksSubFilterFlow.value = BooksSubFilter.ALL
-        }
         filterFlow.value = filter
     }
 
@@ -162,25 +229,10 @@ class LibraryViewModel(
         searchQueryFlow.value = query
     }
 
-    fun toggleDarkMode() {
-        viewModelScope.launch {
-            preferencesRepository.setDarkMode(!preferences.value.isDarkMode)
-        }
-    }
-
     fun setAppTheme(theme: com.example.data.model.AppTheme) {
         viewModelScope.launch {
             preferencesRepository.setAppTheme(theme)
         }
-    }
-
-    fun cycleAppTheme() {
-        val next = when (preferences.value.appTheme) {
-            com.example.data.model.AppTheme.LIGHT -> com.example.data.model.AppTheme.MOSS
-            com.example.data.model.AppTheme.MOSS -> com.example.data.model.AppTheme.DARK
-            com.example.data.model.AppTheme.DARK -> com.example.data.model.AppTheme.LIGHT
-        }
-        setAppTheme(next)
     }
 
     fun setTranslatorPreference(pref: TranslatorPreference) {
@@ -302,10 +354,58 @@ class LibraryViewModel(
         }
     }
 
+    fun toggleSeriesFavorite(group: MangaSeriesGroup) {
+        val targetFavorite = !group.isFavorite
+        val bookIds = group.items.map { it.item.book.id }
+        viewModelScope.launch {
+            bookIds.forEach { id ->
+                repository.toggleFavorite(id, targetFavorite)
+            }
+        }
+    }
+
     fun moveBookToSection(book: BookEntity, section: LibrarySection, message: String) {
         viewModelScope.launch {
             repository.moveBookToSection(book.id, section)
             statusMessageFlow.value = message
+        }
+    }
+
+    fun renameBook(book: BookEntity, newTitle: String, successMessage: String) {
+        viewModelScope.launch {
+            if (repository.renameBook(book.id, newTitle)) {
+                statusMessageFlow.value = successMessage
+            }
+        }
+    }
+
+    fun renameMangaSeries(
+        chapters: List<BookEntity>,
+        newSeriesTitle: String,
+        successMessage: String
+    ) {
+        viewModelScope.launch {
+            if (repository.renameMangaSeries(chapters, newSeriesTitle)) {
+                statusMessageFlow.value = successMessage
+            }
+        }
+    }
+
+    fun setCustomBookCover(
+        book: BookEntity,
+        imageUri: Uri,
+        successMessage: String,
+        errorMessage: String
+    ) {
+        viewModelScope.launch {
+            val result = repository.setCustomBookCover(book.id, imageUri)
+            result.onSuccess { newPath ->
+                book.coverPath?.let(CoverBitmapCache::remove)
+                CoverBitmapCache.remove(newPath)
+                statusMessageFlow.value = successMessage
+            }.onFailure { err ->
+                statusMessageFlow.value = err.message ?: errorMessage
+            }
         }
     }
 
@@ -339,10 +439,24 @@ class LibraryViewModel(
         }
     }
 
-    fun deleteBook(book: BookEntity) {
+    fun deleteBook(book: BookEntity, message: String = "Documento eliminado de la biblioteca") {
         viewModelScope.launch {
             repository.deleteBook(book)
-            statusMessageFlow.value = "Documento eliminado de la biblioteca"
+            statusMessageFlow.value = message
+        }
+    }
+
+    fun deleteBooks(books: List<BookEntity>, message: String) {
+        viewModelScope.launch {
+            repository.deleteBooks(books)
+            statusMessageFlow.value = message
+        }
+    }
+
+    fun deleteSavedAnnotation(annotationId: Long, message: String) {
+        viewModelScope.launch {
+            repository.deleteAnnotation(annotationId)
+            statusMessageFlow.value = message
         }
     }
 

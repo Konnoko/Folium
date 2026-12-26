@@ -1,13 +1,19 @@
 package com.example.data.local
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.example.data.model.AnnotationEntity
+import com.example.data.model.AnnotationKind
 import com.example.data.model.AnnotationWithBook
 import com.example.data.model.AppLanguage
 import com.example.data.model.BookEntity
@@ -24,6 +30,7 @@ import com.example.reader.StarterDocumentsGenerator
 import com.example.ui.library.MangaSeriesGrouper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,6 +52,7 @@ class FolioRepository(
     private companion object {
         const val CURRENT_STARTER_VERSION = 8
         const val STARTER_FILE_NAME = "starter_folium_showcase.epub"
+        val SAFE_GALLERY_NAME_REGEX = Regex("[^a-zA-Z0-9._-]+")
     }
 
     private val booksDir: File
@@ -60,8 +68,10 @@ class FolioRepository(
         get() = File(context.cacheDir, "external_preview").apply { mkdirs() }
 
     val booksWithCounts: Flow<List<BookWithAnnotationCount>> = dao.observeBooksWithCounts()
+        .distinctUntilChanged()
 
     val allAnnotationsWithBooks: Flow<List<AnnotationWithBook>> = dao.observeAllAnnotationsWithBooks()
+        .distinctUntilChanged()
 
     fun observeBook(bookId: Long): Flow<BookEntity?> = dao.observeBook(bookId)
 
@@ -120,7 +130,11 @@ class FolioRepository(
                             unitLabel = if (currentLanguage == AppLanguage.EN) "Ch. 1" else "Cap. 1",
                             selectedText = StarterDocumentsGenerator.starterAnnotationQuote(currentLanguage),
                             note = StarterDocumentsGenerator.starterAnnotationNote(currentLanguage),
-                            toneId = "sage"
+                            toneId = "sage",
+                            kind = AnnotationKind.NOTE.id,
+                            bookTitle = epubMeta.title,
+                            bookFormat = DocumentFormat.EPUB.name,
+                            librarySection = LibrarySection.BOOKS.id
                         )
                     )
 
@@ -207,6 +221,9 @@ class FolioRepository(
         val books = dao.getAllBooks()
         books.forEach { book ->
             val existingFile = book.coverPath?.takeIf { it.isNotBlank() }?.let(::File)
+            if (existingFile != null && existingFile.exists() && existingFile.name.startsWith("custom_cover_")) {
+                return@forEach
+            }
             val needsRegen = if (existingFile == null || !existingFile.exists()) {
                 true
             } else {
@@ -214,7 +231,10 @@ class FolioRepository(
                 BitmapFactory.decodeFile(existingFile.absolutePath, bounds)
                 maxOf(bounds.outWidth, bounds.outHeight) < 620
             }
-            if (!needsRegen) return@forEach
+            if (!needsRegen) {
+                kotlinx.coroutines.yield()
+                return@forEach
+            }
 
             val docFile = File(book.localPath)
             if (!docFile.exists()) return@forEach
@@ -226,6 +246,7 @@ class FolioRepository(
                 }
                 dao.updateCoverPath(book.id, hqCoverFile.absolutePath)
             }
+            kotlinx.coroutines.yield()
         }
     }
 
@@ -532,7 +553,116 @@ class FolioRepository(
 
     suspend fun moveBookToSection(bookId: Long, section: LibrarySection) {
         dao.setLibrarySection(bookId, section.id)
+        dao.updateAnnotationSection(bookId, section.id)
         syncBackupToFoliumFolder()
+    }
+
+    suspend fun renameBook(bookId: Long, newTitle: String): Boolean = withContext(Dispatchers.IO) {
+        val cleaned = newTitle.trim()
+        if (cleaned.isEmpty()) return@withContext false
+        dao.updateBookTitle(bookId, cleaned)
+        dao.updateAnnotationBookTitle(bookId, cleaned)
+        syncBackupToFoliumFolder()
+        true
+    }
+
+    suspend fun renameMangaSeries(
+        chapters: List<BookEntity>,
+        newSeriesTitle: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanedSeries = newSeriesTitle.trim()
+        if (cleanedSeries.isEmpty() || chapters.isEmpty()) return@withContext false
+        chapters.forEach { chapter ->
+            val parsed = MangaSeriesGrouper.parseMangaTitle(chapter.title)
+            val label = parsed.chapterLabel.ifBlank { chapter.title }.trim()
+            val updatedTitle = if (chapters.size == 1 && label.equals(chapter.title.trim(), ignoreCase = true)) {
+                cleanedSeries
+            } else {
+                "$cleanedSeries — $label"
+            }
+            dao.updateBookTitle(chapter.id, updatedTitle)
+            dao.updateAnnotationBookTitle(chapter.id, updatedTitle)
+        }
+        syncBackupToFoliumFolder()
+        true
+    }
+
+    /**
+     * Copies a user-selected cover image into internal app storage (coversDir) so the custom
+     * cover remains intact even if the user later deletes the original image from their gallery.
+     */
+    suspend fun setCustomBookCover(bookId: Long, imageUri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val book = dao.getBookById(bookId)
+                ?: throw IllegalStateException("No se encontró el documento.")
+            val bytes = context.contentResolver.openInputStream(imageUri)?.use { input ->
+                input.readBytes()
+            } ?: throw IllegalStateException("No se pudo leer la imagen seleccionada.")
+            if (bytes.isEmpty()) throw IllegalStateException("La imagen está vacía.")
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) {
+                throw IllegalArgumentException("El archivo seleccionado no es una imagen válida.")
+            }
+
+            val maxDimPx = 960
+            var sample = 1
+            while (maxOf(srcW, srcH) / (sample * 2) >= maxDimPx) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                ?: throw IllegalStateException("No se pudo procesar la imagen.")
+            val maxSide = maxOf(decoded.width, decoded.height)
+            val scaled = if (maxSide > maxDimPx) {
+                val scale = maxDimPx.toFloat() / maxSide.toFloat()
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * scale).toInt().coerceAtLeast(1),
+                    (decoded.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                decoded
+            }
+            val opaque = if (scaled.hasAlpha()) {
+                val copy = Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(copy)
+                canvas.drawColor(Color.WHITE)
+                canvas.drawBitmap(scaled, 0f, 0f, null)
+                if (scaled !== decoded && !scaled.isRecycled) scaled.recycle()
+                copy
+            } else {
+                scaled
+            }
+
+            val destFile = File(coversDir, "custom_cover_${bookId}_${UUID.randomUUID()}.jpg")
+            try {
+                FileOutputStream(destFile).use { out ->
+                    opaque.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                }
+            } finally {
+                if (opaque !== decoded && !opaque.isRecycled) opaque.recycle()
+                if (!decoded.isRecycled) decoded.recycle()
+            }
+
+            if (!destFile.exists() || destFile.length() == 0L) {
+                throw IllegalStateException("No se pudo guardar la copia local de la carátula.")
+            }
+
+            book.coverPath?.takeIf { it.isNotBlank() && it != destFile.absolutePath }?.let { oldPath ->
+                runCatching { File(oldPath).delete() }
+            }
+            dao.updateCoverPath(bookId, destFile.absolutePath)
+            syncBackupToFoliumFolder()
+            destFile.absolutePath
+        }
     }
 
     suspend fun updateBookProgress(bookId: Long, unitIndex: Int) {
@@ -543,16 +673,24 @@ class FolioRepository(
         dao.updateTotalUnits(bookId, totalUnits)
     }
 
+    /**
+     * Deletes the book/chapter file and DB row WITHOUT deleting saved notes, translations,
+     * or panel crops (their foreign key sets bookId = NULL while retaining title/format/image).
+     */
     suspend fun deleteBook(book: BookEntity) = withContext(Dispatchers.IO) {
-        if (book.documentFormat == DocumentFormat.CBZ) {
+        deleteBooks(listOf(book))
+    }
+
+    suspend fun deleteBooks(books: List<BookEntity>) = withContext(Dispatchers.IO) {
+        if (books.isEmpty()) return@withContext
+        if (books.any { it.documentFormat == DocumentFormat.CBZ }) {
             CbzEngine.releaseActiveZip()
         }
-        dao.getAnnotationsForBookOnce(book.id).forEach { ann ->
-            ann.imagePath?.let { runCatching { File(it).delete() } }
+        books.forEach { book ->
+            runCatching { File(book.localPath).delete() }
+            book.coverPath?.let { runCatching { File(it).delete() } }
         }
-        runCatching { File(book.localPath).delete() }
-        book.coverPath?.let { runCatching { File(it).delete() } }
-        dao.deleteBookById(book.id)
+        dao.deleteBooksByIds(books.map { it.id })
         syncBackupToFoliumFolder()
     }
 
@@ -565,7 +703,7 @@ class FolioRepository(
             val w = bitmap.width.coerceAtLeast(1)
             val h = bitmap.height.coerceAtLeast(1)
             val maxSide = maxOf(w, h)
-            val maxDimPx = 1280
+            val maxDimPx = 4096
             val scaled = if (maxSide > maxDimPx) {
                 val scale = maxDimPx.toFloat() / maxSide.toFloat()
                 val dstW = (w * scale).toInt().coerceAtLeast(1)
@@ -587,10 +725,10 @@ class FolioRepository(
             try {
                 val destFile = File(
                     noteCropsDir,
-                    "crop_${bookId}_${unitIndex}_${UUID.randomUUID()}.jpg"
+                    "crop_${bookId}_${unitIndex}_${UUID.randomUUID()}.png"
                 )
                 FileOutputStream(destFile).use { out ->
-                    working.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                    working.compress(Bitmap.CompressFormat.PNG, 100, out)
                 }
                 if (destFile.exists() && destFile.length() > 0L) destFile.absolutePath else null
             } finally {
@@ -601,6 +739,91 @@ class FolioRepository(
         }.getOrNull()
     }
 
+    /**
+     * Saves a lossless full-resolution PNG crop into Pictures/Folium so it immediately appears
+     * in the device Gallery. Uses zero-permission scoped MediaStore on Android 10+ and
+     * MediaScannerConnection on Android 7-9.
+     */
+    suspend fun saveCropToGallery(
+        bookTitle: String,
+        unitIndex: Int,
+        bitmap: Bitmap
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val safeTitle = bookTitle
+                .trim()
+                .replace(SAFE_GALLERY_NAME_REGEX, "_")
+                .trim('_')
+                .take(40)
+                .ifBlank { "Folium" }
+            val fileName = "${safeTitle}_p${unitIndex + 1}_${System.currentTimeMillis()}.png"
+
+            val working = if (bitmap.hasAlpha()) {
+                val opaque = Bitmap.createBitmap(bitmap.width.coerceAtLeast(1), bitmap.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(opaque)
+                canvas.drawColor(Color.WHITE)
+                canvas.drawBitmap(bitmap, 0f, 0f, null)
+                opaque
+            } else {
+                bitmap
+            }
+
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val resolver = context.contentResolver
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Folium")
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: return@runCatching false
+                    var written = false
+                    try {
+                        resolver.openOutputStream(uri)?.use { out ->
+                            written = working.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        }
+                        if (!written) {
+                            resolver.delete(uri, null, null)
+                            return@runCatching false
+                        }
+                        val publish = ContentValues().apply {
+                            put(MediaStore.Images.Media.IS_PENDING, 0)
+                        }
+                        resolver.update(uri, publish, null, null)
+                        true
+                    } catch (e: Throwable) {
+                        runCatching { resolver.delete(uri, null, null) }
+                        false
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val picturesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                    val foliumDir = File(picturesDir, "Folium").apply { mkdirs() }
+                    val outFile = File(foliumDir, fileName)
+                    val written = FileOutputStream(outFile).use { out ->
+                        working.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                    if (!written || !outFile.exists() || outFile.length() <= 0L) {
+                        return@runCatching false
+                    }
+                    MediaScannerConnection.scanFile(
+                        context,
+                        arrayOf(outFile.absolutePath),
+                        arrayOf("image/png"),
+                        null
+                    )
+                    true
+                }
+            } finally {
+                if (working !== bitmap && !working.isRecycled) {
+                    working.recycle()
+                }
+            }
+        }.getOrDefault(false)
+    }
+
     suspend fun addAnnotation(
         bookId: Long,
         unitIndex: Int,
@@ -608,8 +831,10 @@ class FolioRepository(
         selectedText: String,
         note: String,
         toneId: String,
-        imagePath: String? = null
+        imagePath: String? = null,
+        kind: AnnotationKind = AnnotationKind.NOTE
     ) {
+        val book = dao.getBookById(bookId)
         dao.insertAnnotation(
             AnnotationEntity(
                 bookId = bookId,
@@ -618,7 +843,11 @@ class FolioRepository(
                 selectedText = selectedText.trim(),
                 note = note.trim(),
                 toneId = toneId,
-                imagePath = imagePath
+                imagePath = imagePath,
+                kind = kind.id,
+                bookTitle = book?.title.orEmpty(),
+                bookFormat = book?.format ?: DocumentFormat.PDF.name,
+                librarySection = book?.librarySection ?: LibrarySection.BOOKS.id
             )
         )
         syncBackupToFoliumFolder()

@@ -62,11 +62,23 @@ interface FolioDao {
     @Query("UPDATE books SET coverPath = :coverPath WHERE id = :bookId")
     suspend fun updateCoverPath(bookId: Long, coverPath: String?)
 
+    @Query("UPDATE books SET title = :title WHERE id = :bookId")
+    suspend fun updateBookTitle(bookId: Long, title: String)
+
+    @Query("UPDATE annotations SET bookTitle = :title WHERE bookId = :bookId")
+    suspend fun updateAnnotationBookTitle(bookId: Long, title: String)
+
+    @Query("UPDATE annotations SET librarySection = :section WHERE bookId = :bookId")
+    suspend fun updateAnnotationSection(bookId: Long, section: String)
+
     @Query("UPDATE books SET title = :title, coverPath = :coverPath WHERE id = :bookId")
     suspend fun updateStarterBookMeta(bookId: Long, title: String, coverPath: String?)
 
     @Query("DELETE FROM books WHERE id = :bookId")
     suspend fun deleteBookById(bookId: Long)
+
+    @Query("DELETE FROM books WHERE id IN (:bookIds)")
+    suspend fun deleteBooksByIds(bookIds: List<Long>)
 
     @Query("DELETE FROM books WHERE isStarter = 1")
     suspend fun deleteStarterBooks()

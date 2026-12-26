@@ -25,7 +25,7 @@ data class CbzImportInfo(
 object CbzEngine {
 
     private const val DEFAULT_MAX_DIM_PX = 1800
-    private const val COVER_MAX_DIM_PX = 900
+    private const val COVER_MAX_DIM_PX = 850
 
     private val imageExtensions = setOf(
         "jpg", "jpeg", "jfif", "png", "webp", "bmp", "gif", "heic", "heif", "avif"
@@ -102,7 +102,7 @@ object CbzEngine {
                         if (bitmap != null) {
                             targetCoverFile.parentFile?.mkdirs()
                             BufferedOutputStream(FileOutputStream(targetCoverFile), 32 * 1024).use { out ->
-                                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                                bitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
                             }
                             bitmap.recycle()
                             hasCover = targetCoverFile.exists() && targetCoverFile.length() > 0L
@@ -142,7 +142,8 @@ object CbzEngine {
     suspend fun renderPageRegionBitmap(
         file: File,
         pageIndex: Int,
-        normCrop: NormRect
+        normCrop: NormRect,
+        maxDimensionPx: Int = 4096
     ): Bitmap? = withContext(Dispatchers.IO) {
         runCatching {
             val bytes = readPageBytes(file, pageIndex) ?: return@runCatching null
@@ -164,7 +165,7 @@ object CbzEngine {
                 inPreferredConfig = Bitmap.Config.ARGB_8888
                 val regionMax = maxOf(right - left, bottom - top)
                 var sample = 1
-                while ((regionMax / sample) > 2400) sample *= 2
+                while ((regionMax / sample) > maxDimensionPx) sample *= 2
                 inSampleSize = sample
             }
 

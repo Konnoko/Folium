@@ -23,6 +23,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -108,7 +109,7 @@ class PreferencesRepository(private val context: Context) {
             hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
             showReaderOcrButton = prefs[Keys.SHOW_READER_OCR_BUTTON] ?: true
         )
-    }
+    }.distinctUntilChanged()
 
     val starterVersion: Flow<Int> = context.readerDataStore.data
         .catch { err ->
@@ -117,6 +118,7 @@ class PreferencesRepository(private val context: Context) {
         .map { prefs ->
             prefs[Keys.STARTER_VERSION] ?: if (prefs[Keys.STARTER_SEEDED] == true) 1 else 0
         }
+        .distinctUntilChanged()
 
     suspend fun setAppTheme(theme: AppTheme) {
         context.readerDataStore.edit {
@@ -129,10 +131,6 @@ class PreferencesRepository(private val context: Context) {
         context.readerDataStore.edit {
             it[Keys.READING_THEME] = theme.id
         }
-    }
-
-    suspend fun setDarkMode(enabled: Boolean) {
-        setAppTheme(if (enabled) AppTheme.DARK else AppTheme.LIGHT)
     }
 
     suspend fun setFontSize(sizeSp: Float) {

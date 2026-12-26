@@ -29,6 +29,8 @@ data class ActiveTextSelection(
 
 object TextSelectionHelper {
 
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
     private fun isWordChar(ch: Char): Boolean {
         return ch.isLetterOrDigit() || ch == '\'' || ch == '’' || ch == '-'
     }
@@ -36,7 +38,7 @@ object TextSelectionHelper {
     fun countWords(selectedText: String): Int {
         val trimmed = selectedText.trim()
         if (trimmed.isEmpty()) return 0
-        return trimmed.split(Regex("\\s+")).count { token ->
+        return trimmed.split(WHITESPACE_REGEX).count { token ->
             token.any { isWordChar(it) }
         }.let { if (it == 0) 1 else it }
     }

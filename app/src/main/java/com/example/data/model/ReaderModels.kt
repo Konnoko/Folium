@@ -1,5 +1,6 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -65,8 +66,8 @@ enum class LibraryViewMode(val id: String) {
 
 enum class AppTheme(val id: String) {
     LIGHT("light"),
-    MOSS("moss"),
-    DARK("dark");
+    DARK("dark"),
+    AUTO("auto");
 
     companion object {
         fun fromId(id: String): AppTheme =
@@ -98,6 +99,7 @@ enum class LibrarySection(val id: String) {
     }
 }
 
+@Immutable
 data class SingleTapZone(
     val xFraction: Float,
     val yFraction: Float,
@@ -118,6 +120,7 @@ data class SingleTapZone(
     }
 }
 
+@Immutable
 data class TapZoneConfig(
     val prevZone: SingleTapZone = defaultPrevZone(),
     val nextZone: SingleTapZone = defaultNextZone(),
@@ -185,6 +188,7 @@ data class TapZoneConfig(
     }
 }
 
+@Immutable
 data class ReaderPreferences(
     val appTheme: AppTheme = AppTheme.LIGHT,
     val readingTheme: ReadingTheme = ReadingTheme.WHITE,
@@ -203,10 +207,14 @@ data class ReaderPreferences(
     val hasCompletedOnboarding: Boolean = false,
     val showReaderOcrButton: Boolean = true
 ) {
-    val isDarkMode: Boolean
-        get() = appTheme == AppTheme.DARK
+    fun resolvedIsDark(systemDark: Boolean): Boolean = when (appTheme) {
+        AppTheme.LIGHT -> false
+        AppTheme.DARK -> true
+        AppTheme.AUTO -> systemDark
+    }
 }
 
+@Immutable
 @Entity(tableName = "books")
 data class BookEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -237,6 +245,18 @@ data class BookEntity(
         }
 }
 
+enum class AnnotationKind(val id: String) {
+    NOTE("NOTE"),
+    TRANSLATION("TRANSLATION"),
+    CROP("CROP");
+
+    companion object {
+        fun fromId(id: String?): AnnotationKind =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: NOTE
+    }
+}
+
+@Immutable
 @Entity(
     tableName = "annotations",
     foreignKeys = [
@@ -244,34 +264,63 @@ data class BookEntity(
             entity = BookEntity::class,
             parentColumns = ["id"],
             childColumns = ["bookId"],
-            onDelete = ForeignKey.CASCADE
+            onDelete = ForeignKey.SET_NULL
         )
     ],
     indices = [Index(value = ["bookId"])]
 )
 data class AnnotationEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val bookId: Long,
+    val bookId: Long?,
     val unitIndex: Int,
     val unitLabel: String,
     val selectedText: String,
     val note: String = "",
     val toneId: String = "sand",
     val imagePath: String? = null,
+    val kind: String = AnnotationKind.NOTE.id,
+    val bookTitle: String = "",
+    val bookFormat: String = DocumentFormat.PDF.name,
+    val librarySection: String = LibrarySection.BOOKS.id,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-)
+) {
+    val annotationKind: AnnotationKind
+        get() = AnnotationKind.fromId(kind)
 
+    val documentFormat: DocumentFormat
+        get() = DocumentFormat.fromString(bookFormat)
+
+    val section: LibrarySection
+        get() = LibrarySection.fromId(librarySection)
+}
+
+@Immutable
 data class BookWithAnnotationCount(
     @Embedded val book: BookEntity,
     val annotationCount: Int
 )
 
+@Immutable
 data class AnnotationWithBook(
     @Embedded val annotation: AnnotationEntity,
     @androidx.room.Relation(
         parentColumn = "bookId",
         entityColumn = "id"
     )
-    val book: BookEntity
-)
+    val book: BookEntity?
+) {
+    val displayTitle: String
+        get() = book?.title?.takeIf { it.isNotBlank() }
+            ?: annotation.bookTitle.takeIf { it.isNotBlank() }
+            ?: "Documento"
+
+    val displayFormat: DocumentFormat
+        get() = book?.documentFormat ?: annotation.documentFormat
+
+    val displaySection: LibrarySection
+        get() = book?.section ?: annotation.section
+
+    val isBookAvailable: Boolean
+        get() = book != null && annotation.bookId != null
+}

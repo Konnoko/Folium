@@ -45,6 +45,23 @@ data class EpubBook(
 
 object EpubEngine {
 
+    private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
+    private val NAV_LINK_REGEX = Regex(
+        "<a[^>]*href\\s*=\\s*[\"']([^\"'#]+)[^\"']*[\"'][^>]*>(.*?)</a>",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val HEAD_TAG_REGEX = Regex("<head[\\s\\S]*?</head>", RegexOption.IGNORE_CASE)
+    private val SCRIPT_TAG_REGEX = Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE)
+    private val STYLE_TAG_REGEX = Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE)
+    private val HTML_BLOCK_REGEX = Regex(
+        "<(h[1-6]|p|blockquote|li|div)(?:\\s[^>]*)?>([\\s\\S]*?)</\\1>",
+        RegexOption.IGNORE_CASE
+    )
+    private val NESTED_BLOCK_REGEX = Regex("<(p|h[1-6]|blockquote|div)\\b", RegexOption.IGNORE_CASE)
+    private val INLINE_WHITESPACE_REGEX = Regex("[ \\t\\r\\n]+")
+    private val MULTI_NEWLINE_REGEX = Regex("\\n{2,}")
+    private val ANY_WHITESPACE_REGEX = Regex("\\s+")
+
     suspend fun extractMetadata(file: File): EpubMetadata = withContext(Dispatchers.IO) {
         val parsed = parseBook(file, loadContent = false)
         EpubMetadata(
@@ -144,7 +161,7 @@ object EpubEngine {
 
     private fun isImagePath(path: String): Boolean {
         val ext = path.substringAfterLast('.', "").lowercase()
-        return ext in setOf("jpg", "jpeg", "png", "webp")
+        return ext in IMAGE_EXTENSIONS
     }
 
     private fun parseBook(file: File, loadContent: Boolean): EpubBook {
@@ -378,11 +395,10 @@ object EpubEngine {
 
     private fun parseNavToc(stream: InputStream, tocTitles: MutableMap<String, String>) {
         val html = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        val linkRegex = Regex("<a[^>]*href\\s*=\\s*[\"']([^\"'#]+)[^\"']*[\"'][^>]*>(.*?)</a>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-        linkRegex.findAll(html).forEach { match ->
+        NAV_LINK_REGEX.findAll(html).forEach { match ->
             val href = match.groupValues[1].trim()
             val label = HtmlCompat.fromHtml(match.groupValues[2], HtmlCompat.FROM_HTML_MODE_COMPACT)
-                .toString().replace("\\s+".toRegex(), " ").trim()
+                .toString().replace(ANY_WHITESPACE_REGEX, " ").trim()
             if (href.isNotBlank() && label.isNotBlank()) {
                 tocTitles.putIfAbsent(href, label)
                 tocTitles.putIfAbsent(href.substringAfterLast('/'), label)
@@ -409,30 +425,25 @@ object EpubEngine {
     private fun extractHtmlBlocks(rawHtml: String): List<EpubBlock> {
         // Strip head, script, and style blocks before splitting structural tags
         val body = rawHtml
-            .replace(Regex("<head[\\s\\S]*?</head>", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), "")
-
-        val blockRegex = Regex(
-            "<(h[1-6]|p|blockquote|li|div)(?:\\s[^>]*)?>([\\s\\S]*?)</\\1>",
-            RegexOption.IGNORE_CASE
-        )
+            .replace(HEAD_TAG_REGEX, "")
+            .replace(SCRIPT_TAG_REGEX, "")
+            .replace(STYLE_TAG_REGEX, "")
 
         val blocks = mutableListOf<EpubBlock>()
-        val matches = blockRegex.findAll(body).toList()
+        val matches = HTML_BLOCK_REGEX.findAll(body).toList()
 
         if (matches.isNotEmpty()) {
             for (match in matches) {
                 val tag = match.groupValues[1].lowercase()
                 val inner = match.groupValues[2]
                 // Skip container divs that contain nested <p> or <h*> tags
-                if (tag == "div" && Regex("<(p|h[1-6]|blockquote|div)\\b", RegexOption.IGNORE_CASE).containsMatchIn(inner)) {
+                if (tag == "div" && NESTED_BLOCK_REGEX.containsMatchIn(inner)) {
                     continue
                 }
                 val clean = HtmlCompat.fromHtml(inner, HtmlCompat.FROM_HTML_MODE_COMPACT)
                     .toString()
                     .replace('\u00A0', ' ')
-                    .replace(Regex("[ \\t\\r\\n]+"), " ")
+                    .replace(INLINE_WHITESPACE_REGEX, " ")
                     .trim()
                 if (clean.isNotBlank()) {
                     val type = when {
@@ -449,8 +460,8 @@ object EpubEngine {
             val plain = HtmlCompat.fromHtml(body, HtmlCompat.FROM_HTML_MODE_COMPACT)
                 .toString()
                 .replace('\u00A0', ' ')
-            plain.split(Regex("\\n{2,}"))
-                .map { it.replace(Regex("\\s+"), " ").trim() }
+            plain.split(MULTI_NEWLINE_REGEX)
+                .map { it.replace(ANY_WHITESPACE_REGEX, " ").trim() }
                 .filter { it.isNotBlank() }
                 .forEach { blocks.add(EpubBlock(EpubBlockType.PARAGRAPH, it)) }
         }

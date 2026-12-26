@@ -21,6 +21,10 @@ data class PdfMetadata(
 
 object PdfEngine {
 
+    private val PARAGRAPH_SPLIT_REGEX = Regex("\\r?\\n\\s*\\r?\\n")
+    private val HYPHEN_BREAK_REGEX = Regex("-\\r?\\n")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
     @Volatile
     private var pdfBoxInitialized = false
 
@@ -84,6 +88,48 @@ object PdfEngine {
         }.getOrNull()
     }
 
+    suspend fun renderPageRegionBitmap(
+        file: File,
+        pageIndex: Int,
+        normCrop: NormRect,
+        maxDimensionPx: Int = 3600
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    if (renderer.pageCount == 0) return@use null
+                    val safeIndex = pageIndex.coerceIn(0, renderer.pageCount - 1)
+                    renderer.openPage(safeIndex).use { page ->
+                        val pageW = page.width.toFloat().coerceAtLeast(1f)
+                        val pageH = page.height.toFloat().coerceAtLeast(1f)
+                        val leftPt = normCrop.left.coerceIn(0f, 1f) * pageW
+                        val topPt = normCrop.top.coerceIn(0f, 1f) * pageH
+                        val rightPt = (normCrop.right.coerceIn(0f, 1f) * pageW).coerceAtLeast(leftPt + 1f)
+                        val bottomPt = (normCrop.bottom.coerceIn(0f, 1f) * pageH).coerceAtLeast(topPt + 1f)
+                        val cropW = (rightPt - leftPt).coerceAtLeast(1f)
+                        val cropH = (bottomPt - topPt).coerceAtLeast(1f)
+
+                        val targetMax = minOf(maxDimensionPx.toFloat(), maxOf(cropW, cropH) * 4f)
+                            .coerceAtLeast(minOf(maxDimensionPx.toFloat(), 1440f))
+                        val scale = (targetMax / maxOf(cropW, cropH)).coerceIn(1f, 8f)
+                        val outW = kotlin.math.round(cropW * scale).toInt().coerceIn(1, maxDimensionPx)
+                        val outH = kotlin.math.round(cropH * scale).toInt().coerceIn(1, maxDimensionPx)
+
+                        val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                        Canvas(bitmap).drawColor(Color.WHITE)
+
+                        val matrix = android.graphics.Matrix().apply {
+                            postTranslate(-leftPt, -topPt)
+                            postScale(scale, scale)
+                        }
+                        page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmap
+                    }
+                }
+            }
+        }.getOrNull()
+    }
+
     suspend fun extractPageText(
         context: Context,
         file: File,
@@ -101,10 +147,10 @@ object PdfEngine {
                     sortByPosition = true
                 }
                 val raw = stripper.getText(doc) ?: ""
-                raw.split(Regex("\\r?\\n\\s*\\r?\\n"))
+                raw.split(PARAGRAPH_SPLIT_REGEX)
                     .map { block ->
-                        block.replace(Regex("-\\r?\\n"), "")
-                            .replace(Regex("\\s+"), " ")
+                        block.replace(HYPHEN_BREAK_REGEX, "")
+                            .replace(WHITESPACE_REGEX, " ")
                             .trim()
                     }
                     .filter { it.isNotBlank() }

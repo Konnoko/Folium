@@ -2,12 +2,14 @@ package com.example.ui.reader
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,13 +47,11 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -63,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -111,6 +112,7 @@ import com.example.reader.SelectionGranularity
 import com.example.reader.TextSelectionHelper
 import com.example.reader.TranslatorAvailability
 import com.example.reader.TranslatorTarget
+import com.example.ui.components.FoliumSmoothBottomSheet
 import com.example.ui.i18n.LocalFolioStrings
 import com.example.ui.library.NotePanelCaptureThumbnail
 import com.example.ui.theme.HighlightTone
@@ -139,16 +141,19 @@ fun SelectableReaderParagraph(
     val haptic = LocalHapticFeedback.current
 
     val isSelectedBlock = activeSelection != null && activeSelection.blockIndex == blockIndex && text.isNotEmpty()
+    val blockSelection = if (isSelectedBlock) activeSelection else null
     val selectionBg = MaterialTheme.colorScheme.primary
     val selectionFg = MaterialTheme.colorScheme.onPrimary
     val handleFill = MaterialTheme.colorScheme.primary
     val handleRing = MaterialTheme.colorScheme.background
+    val headingAndBodyColor = MaterialTheme.colorScheme.onBackground
+    val quoteColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     val currentSelection by rememberUpdatedState(activeSelection)
     val currentLayout by rememberUpdatedState(layoutResult)
     val currentOnUpdateRange by rememberUpdatedState(onUpdateRange)
 
-    val annotatedText = remember(text, annotationsInUnit, activeSelection, isDarkMode) {
+    val annotatedText = remember(text, annotationsInUnit, blockSelection, isDarkMode, selectionBg, selectionFg) {
         buildAnnotatedString {
             append(text)
             annotationsInUnit.forEach { annotation ->
@@ -168,9 +173,9 @@ fun SelectableReaderParagraph(
                     }
                 }
             }
-            if (isSelectedBlock && activeSelection != null) {
-                val safeStart = activeSelection.range.first.coerceIn(0, text.length)
-                val safeEnd = (activeSelection.range.last + 1).coerceIn(safeStart, text.length)
+            if (blockSelection != null) {
+                val safeStart = blockSelection.range.first.coerceIn(0, text.length)
+                val safeEnd = (blockSelection.range.last + 1).coerceIn(safeStart, text.length)
                 if (safeEnd > safeStart) {
                     addStyle(
                         style = SpanStyle(
@@ -185,28 +190,30 @@ fun SelectableReaderParagraph(
         }
     }
 
-    val textStyle = when (blockType) {
-        EpubBlockType.HEADING -> TextStyle(
-            fontFamily = NewsreaderFontFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = (fontSizeSp + 5f).sp,
-            lineHeight = ((fontSizeSp + 5f) * 1.25f).sp,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        EpubBlockType.QUOTE -> TextStyle(
-            fontFamily = NewsreaderFontFamily,
-            fontStyle = FontStyle.Italic,
-            fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * lineHeightMultiplier).sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        EpubBlockType.PARAGRAPH -> TextStyle(
-            fontFamily = NewsreaderFontFamily,
-            fontWeight = FontWeight.Normal,
-            fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * lineHeightMultiplier).sp,
-            color = MaterialTheme.colorScheme.onBackground
-        )
+    val textStyle = remember(blockType, fontSizeSp, lineHeightMultiplier, headingAndBodyColor, quoteColor) {
+        when (blockType) {
+            EpubBlockType.HEADING -> TextStyle(
+                fontFamily = NewsreaderFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = (fontSizeSp + 5f).sp,
+                lineHeight = ((fontSizeSp + 5f) * 1.25f).sp,
+                color = headingAndBodyColor
+            )
+            EpubBlockType.QUOTE -> TextStyle(
+                fontFamily = NewsreaderFontFamily,
+                fontStyle = FontStyle.Italic,
+                fontSize = fontSizeSp.sp,
+                lineHeight = (fontSizeSp * lineHeightMultiplier).sp,
+                color = quoteColor
+            )
+            EpubBlockType.PARAGRAPH -> TextStyle(
+                fontFamily = NewsreaderFontFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = fontSizeSp.sp,
+                lineHeight = (fontSizeSp * lineHeightMultiplier).sp,
+                color = headingAndBodyColor
+            )
+        }
     }
 
     val content = @Composable {
@@ -829,9 +836,9 @@ private fun DockSecondaryButton(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AnnotationEditorSheet(
+    visible: Boolean,
     initialQuote: String,
     existingAnnotation: AnnotationEntity?,
     onSave: (quote: String, note: String, toneId: String) -> Unit,
@@ -839,25 +846,26 @@ fun AnnotationEditorSheet(
     onDismiss: () -> Unit
 ) {
     val s = LocalFolioStrings.current
-    var quoteText by remember(initialQuote, existingAnnotation) {
-        mutableStateOf(existingAnnotation?.selectedText ?: initialQuote)
-    }
-    var noteText by remember(existingAnnotation) {
-        mutableStateOf(existingAnnotation?.note ?: "")
-    }
-    var selectedToneId by remember(existingAnnotation) {
-        mutableStateOf(existingAnnotation?.toneId ?: HighlightTone.SAND.id)
+    var quoteText by remember { mutableStateOf(existingAnnotation?.selectedText ?: initialQuote) }
+    var noteText by remember { mutableStateOf(existingAnnotation?.note ?: "") }
+    var selectedToneId by remember { mutableStateOf(existingAnnotation?.toneId ?: HighlightTone.SAND.id) }
+
+    LaunchedEffect(visible, initialQuote, existingAnnotation) {
+        if (visible) {
+            quoteText = existingAnnotation?.selectedText ?: initialQuote
+            noteText = existingAnnotation?.note ?: ""
+            selectedToneId = existingAnnotation?.toneId ?: HighlightTone.SAND.id
+        }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+    FoliumSmoothBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -985,9 +993,9 @@ fun AnnotationEditorSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AnnotationsListSheet(
+    visible: Boolean,
     annotations: List<AnnotationEntity>,
     onJumpToAnnotation: (AnnotationEntity) -> Unit,
     onEditAnnotation: (AnnotationEntity) -> Unit,
@@ -998,15 +1006,13 @@ fun AnnotationsListSheet(
 ) {
     val s = LocalFolioStrings.current
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+    FoliumSmoothBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1158,24 +1164,22 @@ fun AnnotationsListSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TocSheet(
+    visible: Boolean,
     title: String,
     items: List<String>,
     currentIndex: Int,
     onSelectIndex: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+    FoliumSmoothBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1302,9 +1306,9 @@ private fun ReadingThemeSelector(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderSettingsSheet(
+    visible: Boolean,
     preferences: ReaderPreferences,
     isPdf: Boolean,
     isCbz: Boolean,
@@ -1326,16 +1330,14 @@ fun ReaderSettingsSheet(
 ) {
     val s = LocalFolioStrings.current
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+    FoliumSmoothBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1679,7 +1681,11 @@ fun CustomTapZoneOverlay(
                     .clip(CircleShape)
                     .testTag(tag)
                     .semantics { contentDescription = semanticsLabel }
-                    .clickable(enabled = enabled, onClick = onTap),
+                    .clickable(
+                        interactionSource = remember(tag) { MutableInteractionSource() },
+                        indication = if (enabled) LocalIndication.current else null,
+                        onClick = { if (enabled) onTap() }
+                    ),
                 shape = CircleShape,
                 color = bgColor,
                 border = borderStroke

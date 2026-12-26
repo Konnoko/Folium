@@ -5,12 +5,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.compose.runtime.Immutable
 
 enum class TranslatorTarget(val displayName: String, val packageName: String) {
     DEEPL("DeepL", "com.deepl.mobiletranslator"),
     GOOGLE_TRANSLATE("Google Traductor", "com.google.android.apps.translate")
 }
 
+@Immutable
 data class TranslatorAvailability(
     val deeplInstalled: Boolean,
     val googleInstalled: Boolean

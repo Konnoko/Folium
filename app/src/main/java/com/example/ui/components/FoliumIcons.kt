@@ -172,28 +172,6 @@ object FoliumIcons {
         }
     }
 
-    val DocumentScanner: ImageVector by lazy {
-        strokeIcon("DocumentScanner", strokeWidth = 1.9f) {
-            moveTo(4f, 8f); verticalLineTo(5.5f); curveTo(4f, 4.67f, 4.67f, 4f, 5.5f, 4f); horizontalLineTo(8f)
-            moveTo(16f, 4f); horizontalLineTo(18.5f); curveTo(19.33f, 4f, 20f, 4.67f, 20f, 5.5f); verticalLineTo(8f)
-            moveTo(20f, 16f); verticalLineTo(18.5f); curveTo(20f, 19.33f, 19.33f, 20f, 18.5f, 20f); horizontalLineTo(16f)
-            moveTo(8f, 20f); horizontalLineTo(5.5f); curveTo(4.67f, 20f, 4f, 19.33f, 4f, 18.5f); verticalLineTo(16f)
-            moveTo(8f, 9f); horizontalLineTo(16f)
-            moveTo(8f, 12.5f); horizontalLineTo(16f)
-            moveTo(8f, 16f); horizontalLineTo(13f)
-        }
-    }
-
-    val Eco: ImageVector by lazy {
-        strokeIcon("Eco") {
-            moveTo(12f, 20f); verticalLineTo(13f)
-            moveTo(12f, 13f); curveTo(12f, 9f, 15.5f, 5.5f, 20f, 5f)
-            curveTo(19.5f, 9.5f, 16f, 13f, 12f, 13f)
-            moveTo(12f, 14f); curveTo(12f, 10.5f, 8.8f, 7.5f, 4.5f, 7f)
-            curveTo(5f, 11.2f, 8.2f, 14f, 12f, 14f)
-        }
-    }
-
     val EditNote: ImageVector by lazy {
         icon("EditNote") {
             moveTo(3f, 10f); horizontalLineTo(14f); verticalLineTo(12f); horizontalLineTo(3f); close()
@@ -240,25 +218,6 @@ object FoliumIcons {
             moveTo(19f, 9f); horizontalLineTo(15f); verticalLineTo(5f); horizontalLineTo(19f); close()
             moveTo(13f, 13f); verticalLineTo(21f); horizontalLineTo(21f); verticalLineTo(13f); close()
             moveTo(19f, 19f); horizontalLineTo(15f); verticalLineTo(15f); horizontalLineTo(19f); close()
-        }
-    }
-
-    val Lens: ImageVector by lazy {
-        strokeIcon("Lens", strokeWidth = 1.9f) {
-            // Rounded camera viewfinder brackets
-            moveTo(4f, 9f); verticalLineTo(6.5f); curveTo(4f, 5.1f, 5.1f, 4f, 6.5f, 4f); horizontalLineTo(9f)
-            moveTo(15f, 4f); horizontalLineTo(17.5f); curveTo(18.9f, 4f, 20f, 5.1f, 20f, 6.5f); verticalLineTo(9f)
-            moveTo(20f, 15f); verticalLineTo(17.5f); curveTo(20f, 18.9f, 18.9f, 20f, 17.5f, 20f); horizontalLineTo(15f)
-            moveTo(9f, 20f); horizontalLineTo(6.5f); curveTo(5.1f, 20f, 4f, 18.9f, 4f, 17.5f); verticalLineTo(15f)
-            // Center lens circle
-            moveTo(15f, 12f)
-            curveTo(15f, 13.66f, 13.66f, 15f, 12f, 15f)
-            curveTo(10.34f, 15f, 9f, 13.66f, 9f, 12f)
-            curveTo(9f, 10.34f, 10.34f, 9f, 12f, 9f)
-            curveTo(13.66f, 9f, 15f, 10.34f, 15f, 12f)
-            close()
-            // Corner dot
-            moveTo(17.2f, 17.2f); horizontalLineTo(17.25f)
         }
     }
 
@@ -399,6 +358,38 @@ object FoliumIcons {
             moveTo(20f, 13f); horizontalLineTo(4f); curveTo(3.45f, 13f, 3f, 13.45f, 3f, 14f); verticalLineTo(20f)
             curveTo(3f, 20.55f, 3.45f, 21f, 4f, 21f); horizontalLineTo(20f)
             curveTo(20.55f, 21f, 21f, 20.55f, 21f, 20f); verticalLineTo(14f); curveTo(21f, 13.45f, 20.55f, 13f, 20f, 13f); close()
+        }
+    }
+
+    val Crop: ImageVector by lazy {
+        strokeIcon("Crop", strokeWidth = 2f) {
+            moveTo(7f, 2f); verticalLineTo(16f); curveTo(7f, 16.55f, 7.45f, 17f, 8f, 17f); horizontalLineTo(22f)
+            moveTo(2f, 7f); horizontalLineTo(16f); curveTo(16.55f, 7f, 17f, 7.45f, 17f, 8f); verticalLineTo(22f)
+        }
+    }
+
+    val Edit: ImageVector by lazy {
+        strokeIcon("Edit", strokeWidth = 1.9f) {
+            moveTo(16.5f, 3.5f)
+            lineTo(20.5f, 7.5f)
+            lineTo(8.5f, 19.5f)
+            lineTo(4f, 20f)
+            lineTo(4.5f, 15.5f)
+            close()
+            moveTo(14f, 6f)
+            lineTo(18f, 10f)
+        }
+    }
+
+    val PhotoLibrary: ImageVector by lazy {
+        strokeIcon("PhotoLibrary", strokeWidth = 1.9f) {
+            moveTo(4f, 5f); horizontalLineTo(20f)
+            curveTo(20.55f, 5f, 21f, 5.45f, 21f, 6f); verticalLineTo(18f)
+            curveTo(21f, 18.55f, 20.55f, 19f, 20f, 19f); horizontalLineTo(4f)
+            curveTo(3.45f, 19f, 3f, 18.55f, 3f, 18f); verticalLineTo(6f)
+            curveTo(3f, 5.45f, 3.45f, 5f, 4f, 5f); close()
+            moveTo(3f, 15.5f); lineTo(8.5f, 11f); lineTo(13f, 15f); lineTo(16f, 12.5f); lineTo(21f, 16.5f)
+            moveTo(15.5f, 9f); horizontalLineTo(15.55f)
         }
     }
 }

@@ -11,7 +11,7 @@ import com.example.data.model.BookEntity
 
 @Database(
     entities = [BookEntity::class, AnnotationEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class FolioDatabase : RoomDatabase() {
@@ -41,6 +41,64 @@ abstract class FolioDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `annotations_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `bookId` INTEGER,
+                        `unitIndex` INTEGER NOT NULL,
+                        `unitLabel` TEXT NOT NULL,
+                        `selectedText` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `toneId` TEXT NOT NULL,
+                        `imagePath` TEXT,
+                        `kind` TEXT NOT NULL,
+                        `bookTitle` TEXT NOT NULL,
+                        `bookFormat` TEXT NOT NULL,
+                        `librarySection` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`bookId`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `annotations_new` (
+                        `id`, `bookId`, `unitIndex`, `unitLabel`, `selectedText`,
+                        `note`, `toneId`, `imagePath`, `kind`, `bookTitle`,
+                        `bookFormat`, `librarySection`, `createdAt`, `updatedAt`
+                    )
+                    SELECT
+                        a.`id`,
+                        a.`bookId`,
+                        a.`unitIndex`,
+                        a.`unitLabel`,
+                        a.`selectedText`,
+                        a.`note`,
+                        a.`toneId`,
+                        a.`imagePath`,
+                        CASE
+                            WHEN COALESCE(b.`librarySection`, 'BOOKS') = 'MANGA' THEN 'TRANSLATION'
+                            ELSE 'NOTE'
+                        END,
+                        COALESCE(b.`title`, ''),
+                        COALESCE(b.`format`, 'PDF'),
+                        COALESCE(b.`librarySection`, 'BOOKS'),
+                        a.`createdAt`,
+                        a.`updatedAt`
+                    FROM `annotations` a
+                    LEFT JOIN `books` b ON b.`id` = a.`bookId`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `annotations`")
+                db.execSQL("ALTER TABLE `annotations_new` RENAME TO `annotations`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_annotations_bookId` ON `annotations` (`bookId`)")
+            }
+        }
+
         fun getInstance(context: Context): FolioDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -48,7 +106,7 @@ abstract class FolioDatabase : RoomDatabase() {
                     FolioDatabase::class.java,
                     "folio_reader.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

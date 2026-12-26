@@ -196,6 +196,11 @@ fun FirstLaunchOnboardingOverlay(
                             title = s.onboardingTipGesturesTitle,
                             body = s.onboardingTipGesturesBody
                         )
+                        OnboardingGuideStep(
+                            icon = FoliumIcons.Tune,
+                            title = s.onboardingTipAutoHideTitle,
+                            body = s.onboardingTipAutoHideBody
+                        )
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

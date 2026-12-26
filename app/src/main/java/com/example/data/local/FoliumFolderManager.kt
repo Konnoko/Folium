@@ -590,7 +590,11 @@ class FoliumFolderManager(private val context: Context) {
         annotations.forEach { note ->
             notesArray.put(
                 JSONObject().apply {
-                    put("bookId", note.bookId)
+                    put("bookId", note.bookId ?: JSONObject.NULL)
+                    put("kind", note.kind)
+                    put("bookTitle", note.bookTitle)
+                    put("bookFormat", note.bookFormat)
+                    put("librarySection", note.librarySection)
                     put("unitIndex", note.unitIndex)
                     put("unitLabel", note.unitLabel)
                     put("selectedText", note.selectedText)

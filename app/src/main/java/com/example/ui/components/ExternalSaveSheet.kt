@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,12 +23,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -38,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,9 +58,9 @@ private enum class ExternalSaveMode {
     ATTACH
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SaveExternalDocumentSheet(
+    visible: Boolean,
     initialBaseName: String,
     format: DocumentFormat,
     existingMangaTargets: List<MangaSeriesTarget>,
@@ -72,15 +70,28 @@ fun SaveExternalDocumentSheet(
     onDismiss: () -> Unit
 ) {
     val s = LocalFolioStrings.current
-    var fileNameInput by remember(initialBaseName) { mutableStateOf(initialBaseName) }
+    var fileNameInput by remember { mutableStateOf(initialBaseName) }
     var saveMode by remember { mutableStateOf(ExternalSaveMode.NEW) }
-    var selectedSection by remember(format) {
+    var selectedSection by remember {
         mutableStateOf(if (format == DocumentFormat.CBZ) LibrarySection.MANGA else LibrarySection.BOOKS)
     }
-    var selectedSeriesFolder by remember(existingMangaTargets) {
-        mutableStateOf(existingMangaTargets.firstOrNull()?.folderName)
-    }
+    var selectedSeriesFolder by remember { mutableStateOf(existingMangaTargets.firstOrNull()?.folderName) }
     var localValidationError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(visible, initialBaseName, format) {
+        if (visible) {
+            fileNameInput = initialBaseName
+            saveMode = ExternalSaveMode.NEW
+            selectedSection = if (format == DocumentFormat.CBZ) LibrarySection.MANGA else LibrarySection.BOOKS
+            selectedSeriesFolder = existingMangaTargets.firstOrNull()?.folderName
+            localValidationError = null
+        }
+    }
+    LaunchedEffect(existingMangaTargets) {
+        if (selectedSeriesFolder == null) {
+            selectedSeriesFolder = existingMangaTargets.firstOrNull()?.folderName
+        }
+    }
 
     val displayError = localValidationError ?: errorMessage
     val canConfirm = !isSaving && when (saveMode) {
@@ -88,16 +99,14 @@ fun SaveExternalDocumentSheet(
         ExternalSaveMode.ATTACH -> !selectedSeriesFolder.isNullOrBlank()
     }
 
-    ModalBottomSheet(
-        onDismissRequest = { if (!isSaving) onDismiss() },
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+    FoliumSmoothBottomSheet(
+        visible = visible,
+        onDismiss = { if (!isSaving) onDismiss() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)

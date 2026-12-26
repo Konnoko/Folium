@@ -105,14 +105,14 @@ object StarterDocumentsGenerator {
             <h1>$ch4Title</h1>
             <p>In the main library, every document shows its real cover thumbnail in both List and Grid layouts. Tap Books to smoothly reveal the All, PDF, and EPUB filters, or open each book menu to move any file between Books and Manga or delete it.</p>
             <p>In Settings → Folium folder, Folium creates its workspace folder and automatically checks for new files at startup (which you can toggle off or trigger manually anytime).</p>
-            <blockquote>Personalize your reading space in Settings: switch between English and Español, pick List or Grid layout, and read comfortably across Light, Moss Green, and Matte Obsidian themes.</blockquote>
+            <blockquote>Personalize your reading space in Settings: switch between English and Español, pick List or Grid layout, and switch between Light, Dark, and Auto themes.</blockquote>
             """.trimIndent()
         } else {
             """
             <h1>$ch4Title</h1>
             <p>En la biblioteca principal, cada documento muestra su carátula en Lista o Cuadrícula. Pulsa Libros para desplegar con suavidad las opciones Todos, PDF y EPUB, o abre el menú de cada tarjeta para mover cualquier archivo entre Libros y Manga o eliminarlo.</p>
             <p>En Ajustes → Carpeta Folium, Folium crea su carpeta de biblioteca y detecta archivos nuevos automáticamente al iniciar la aplicación (con opción para desactivarlo o escanear al momento).</p>
-            <blockquote>Personaliza tu espacio de lectura en Ajustes: cambia entre Español e English, alterna entre vista Lista o Cuadrícula y lee con comodidad en los temas Claro, Verde musgo y Obsidiana oscuro.</blockquote>
+            <blockquote>Personaliza tu espacio de lectura en Ajustes: cambia entre Español e English, alterna entre vista Lista o Cuadrícula y elige entre los temas Claro, Oscuro o Auto.</blockquote>
             """.trimIndent()
         }
 
@@ -229,7 +229,7 @@ object StarterDocumentsGenerator {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        // Matte moss paper cover backdrop
+        // Matte sage paper cover backdrop
         canvas.drawColor(Color.parseColor("#DFE6D8"))
 
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

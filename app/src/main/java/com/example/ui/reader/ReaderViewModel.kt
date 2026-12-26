@@ -10,6 +10,7 @@ import com.example.data.local.FolioDatabase
 import com.example.data.local.FolioRepository
 import com.example.data.local.PreferencesRepository
 import com.example.data.model.AnnotationEntity
+import com.example.data.model.AnnotationKind
 import com.example.data.model.AppLanguage
 import com.example.data.model.BookEntity
 import com.example.data.model.DocumentFormat
@@ -42,6 +43,11 @@ enum class PdfViewMode {
     PAGE,
     TEXT
 }
+
+data class PanelCropSaveResult(
+    val savedInLibrary: Boolean,
+    val savedToGallery: Boolean
+)
 
 data class ReaderUiState(
     val book: BookEntity? = null,
@@ -561,6 +567,11 @@ class ReaderViewModel(
         } else {
             "Pág. ${unitIndex + 1}"
         }
+        val resolvedKind = if (book.section == LibrarySection.MANGA || book.documentFormat == DocumentFormat.CBZ) {
+            AnnotationKind.TRANSLATION
+        } else {
+            AnnotationKind.NOTE
+        }
         repository.addAnnotation(
             bookId = book.id,
             unitIndex = unitIndex,
@@ -568,9 +579,50 @@ class ReaderViewModel(
             selectedText = cleanText,
             note = note,
             toneId = toneId,
-            imagePath = cropPath
+            imagePath = cropPath,
+            kind = resolvedKind
         )
         return true
+    }
+
+    suspend fun savePanelCropOnly(
+        unitIndex: Int,
+        panelBitmap: Bitmap,
+        note: String = "",
+        toneId: String = "sand",
+        exportToGallery: Boolean = true
+    ): PanelCropSaveResult {
+        val book = _state.value.book ?: return PanelCropSaveResult(false, false)
+        if (_state.value.isExternalUnsaved || book.id < 0L) {
+            return PanelCropSaveResult(false, false)
+        }
+        val cropPath = repository.savePanelCropFile(book.id, unitIndex, panelBitmap)
+            ?: return PanelCropSaveResult(false, false)
+        val unitLabel = if (book.documentFormat == DocumentFormat.EPUB) {
+            "Cap. ${unitIndex + 1}"
+        } else {
+            "Pág. ${unitIndex + 1}"
+        }
+        repository.addAnnotation(
+            bookId = book.id,
+            unitIndex = unitIndex,
+            unitLabel = unitLabel,
+            selectedText = "",
+            note = note,
+            toneId = toneId,
+            imagePath = cropPath,
+            kind = AnnotationKind.CROP
+        )
+        val savedToGallery = if (exportToGallery) {
+            repository.saveCropToGallery(
+                bookTitle = book.title,
+                unitIndex = unitIndex,
+                bitmap = panelBitmap
+            )
+        } else {
+            false
+        }
+        return PanelCropSaveResult(savedInLibrary = true, savedToGallery = savedToGallery)
     }
 
     fun currentUnitLabel(): String {
@@ -579,12 +631,7 @@ class ReaderViewModel(
         return if (book.documentFormat == DocumentFormat.PDF || book.documentFormat == DocumentFormat.CBZ) {
             "Pág. ${state.currentUnit + 1}"
         } else {
-            val chapterTitle = state.epubBook?.chapters?.getOrNull(state.currentUnit)?.title
-            if (!chapterTitle.isNullOrBlank()) {
-                "Cap. ${state.currentUnit + 1}"
-            } else {
-                "Cap. ${state.currentUnit + 1}"
-            }
+            "Cap. ${state.currentUnit + 1}"
         }
     }
 
@@ -652,25 +699,10 @@ class ReaderViewModel(
         }
     }
 
-    fun toggleDarkMode() {
-        viewModelScope.launch {
-            preferencesRepository.setDarkMode(!preferences.value.isDarkMode)
-        }
-    }
-
     fun setAppTheme(theme: com.example.data.model.AppTheme) {
         viewModelScope.launch {
             preferencesRepository.setAppTheme(theme)
         }
-    }
-
-    fun cycleAppTheme() {
-        val next = when (preferences.value.appTheme) {
-            com.example.data.model.AppTheme.LIGHT -> com.example.data.model.AppTheme.MOSS
-            com.example.data.model.AppTheme.MOSS -> com.example.data.model.AppTheme.DARK
-            com.example.data.model.AppTheme.DARK -> com.example.data.model.AppTheme.LIGHT
-        }
-        setAppTheme(next)
     }
 
     fun setReadingTheme(theme: ReadingTheme) {

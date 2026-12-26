@@ -1,8 +1,10 @@
 package com.example.ui.library
 
+import androidx.compose.runtime.Immutable
 import com.example.data.model.BookWithAnnotationCount
 import com.example.data.model.LibrarySection
 
+@Immutable
 data class ParsedMangaTitle(
     val seriesKey: String,
     val seriesTitle: String,
@@ -10,57 +12,56 @@ data class ParsedMangaTitle(
     val sortNumbers: List<Double>
 )
 
+@Immutable
 data class MangaChapterEntry(
     val item: BookWithAnnotationCount,
     val chapterLabel: String,
     val sortNumbers: List<Double>
 ) {
-    val isCompleted: Boolean
-        get() = item.book.totalUnits > 1 && item.book.currentUnit >= item.book.totalUnits - 1
+    val isCompleted: Boolean =
+        item.book.totalUnits > 1 && item.book.currentUnit >= item.book.totalUnits - 1
 
-    val isInProgress: Boolean
-        get() = item.book.currentUnit > 0 && !isCompleted
+    val isInProgress: Boolean =
+        item.book.currentUnit > 0 && !isCompleted
 }
 
+@Immutable
 data class MangaSeriesGroup(
     val key: String,
     val title: String,
     val items: List<MangaChapterEntry>
 ) {
-    val coverPath: String?
-        get() = items.firstOrNull { !it.item.book.coverPath.isNullOrBlank() }?.item?.book?.coverPath
+    val coverPath: String? =
+        items.firstOrNull { !it.item.book.coverPath.isNullOrBlank() }?.item?.book?.coverPath
 
     /** Up to 3 volume cover paths in display order (front = vol 1, peeking = vol 2, vol 3). */
-    val stackedCoverPaths: List<String>
-        get() = items
-            .mapNotNull { it.item.book.coverPath?.takeIf { path -> path.isNotBlank() } }
-            .distinct()
-            .take(3)
+    val stackedCoverPaths: List<String> = items
+        .mapNotNull { it.item.book.coverPath?.takeIf { path -> path.isNotBlank() } }
+        .distinct()
+        .take(3)
 
-    val isFavorite: Boolean
-        get() = items.any { it.item.book.isFavorite }
+    val isFavorite: Boolean = items.any { it.item.book.isFavorite }
 
-    val completedCount: Int
-        get() = items.count { it.isCompleted }
+    val completedCount: Int = items.count { it.isCompleted }
 
-    val totalAnnotations: Int
-        get() = items.sumOf { it.item.annotationCount }
+    val totalAnnotations: Int = items.sumOf { it.item.annotationCount }
 
-    val nextToRead: MangaChapterEntry
-        get() = items
-            .filter { it.isInProgress }
-            .maxByOrNull { it.item.book.lastOpenedAt }
+    val nextToRead: MangaChapterEntry =
+        items.filter { it.isInProgress }.maxByOrNull { it.item.book.lastOpenedAt }
             ?: items.firstOrNull { !it.isCompleted }
             ?: items.first()
 }
 
+@Immutable
 sealed interface LibraryDisplayItem {
     val stableKey: String
 
+    @Immutable
     data class Single(val item: BookWithAnnotationCount) : LibraryDisplayItem {
         override val stableKey: String = "book_${item.book.id}"
     }
 
+    @Immutable
     data class Series(val group: MangaSeriesGroup) : LibraryDisplayItem {
         override val stableKey: String = "series_${group.key}"
     }
@@ -72,6 +73,7 @@ object MangaSeriesGrouper {
     private val PAREN_QUALITY_REGEX = Regex("\\s*\\((?:es|en|esp|eng|spa|digital|scan|raw|v\\d+|hd|hq|lq|cbz|cbr|pdf|epub|fixed)[^)]*\\)\\s*", RegexOption.IGNORE_CASE)
     private val NUMBER_TOKEN_REGEX = Regex("\\d+(?:\\.\\d+)?")
     private val MULTI_SPACE_REGEX = Regex("\\s+")
+    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}\\s]")
 
     // Matches trailing number after separator: "Berserk - 001", "Vagabond — 12"
     private val SEP_TRAILING_NUMBER_REGEX = Regex("^(.*?)\\s*[-–—:|•]\\s*(\\d+(?:\\.\\d+)?)$")
@@ -174,13 +176,15 @@ object MangaSeriesGrouper {
 
         val mangaBuckets = LinkedHashMap<String, MutableList<Pair<BookWithAnnotationCount, ParsedMangaTitle>>>()
         val seriesDisplayNames = mutableMapOf<String, String>()
-        val result = mutableListOf<LibraryDisplayItem>()
+        val parsedKeyById = HashMap<Long, String>(items.size)
+        val result = ArrayList<LibraryDisplayItem>(items.size)
         val emittedSeriesKeys = mutableSetOf<String>()
 
         items.forEach { entry ->
             if (entry.book.section == LibrarySection.MANGA) {
                 val parsed = parseMangaTitle(entry.book.title)
                 val key = parsed.seriesKey.ifBlank { "id_${entry.book.id}" }
+                parsedKeyById[entry.book.id] = key
                 mangaBuckets.getOrPut(key) { mutableListOf() }.add(entry to parsed)
                 seriesDisplayNames.putIfAbsent(key, parsed.seriesTitle.ifBlank { entry.book.title })
             }
@@ -191,8 +195,7 @@ object MangaSeriesGrouper {
                 result += LibraryDisplayItem.Single(entry)
                 return@forEach
             }
-            val parsed = parseMangaTitle(entry.book.title)
-            val key = parsed.seriesKey.ifBlank { "id_${entry.book.id}" }
+            val key = parsedKeyById[entry.book.id] ?: "id_${entry.book.id}"
             val bucket = mangaBuckets[key].orEmpty()
             if (bucket.size >= 2) {
                 if (emittedSeriesKeys.add(key)) {
@@ -209,7 +212,7 @@ object MangaSeriesGrouper {
                     result += LibraryDisplayItem.Series(
                         MangaSeriesGroup(
                             key = key,
-                            title = seriesDisplayNames[key] ?: parsed.seriesTitle,
+                            title = seriesDisplayNames[key] ?: sortedChapters.first().item.book.title,
                             items = sortedChapters
                         )
                     )
@@ -249,7 +252,7 @@ object MangaSeriesGrouper {
 
     private fun normalizeSeriesKey(title: String): String =
         title.lowercase()
-            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .replace(NON_ALNUM_REGEX, " ")
             .replace(MULTI_SPACE_REGEX, " ")
             .trim()
 }
