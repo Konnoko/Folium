@@ -236,6 +236,20 @@ object CbzEngine {
         }
     }
 
+    fun evictBook(file: File) {
+        val prefix = "${file.absolutePath}|"
+        pageCache.snapshot().keys
+            .filter { it.startsWith(prefix) }
+            .forEach { pageCache.remove(it) }
+        entryListCache.snapshot().keys
+            .filter { it.startsWith(prefix) }
+            .forEach { entryListCache.remove(it) }
+    }
+
+    fun trimMemory() {
+        pageCache.evictAll()
+    }
+
     private fun getSortedEntryNames(file: File): List<String> {
         val sig = fileSignature(file)
         entryListCache.get(sig)?.let { return it }

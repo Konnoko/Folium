@@ -60,6 +60,7 @@ import com.example.R
 import com.example.data.model.AppLanguage
 import com.example.ui.i18n.LocalFolioStrings
 import com.example.ui.theme.FoliumMotion
+import com.example.ui.theme.MattePaper
 
 @Composable
 fun FirstLaunchOnboardingOverlay(
@@ -123,15 +124,21 @@ fun FirstLaunchOnboardingOverlay(
                             modifier = Modifier.weight(1f)
                         ) {
                             val iconShape = RoundedCornerShape(percent = 24)
-                            Image(
-                                painter = painterResource(id = R.drawable.folio_icon_line_branch),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
+                            Box(
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(iconShape)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, iconShape)
-                            )
+                                    .background(MattePaper)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, iconShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_folium_mark),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
                             Text(
                                 text = s.onboardingTitle,
                                 style = MaterialTheme.typography.titleLarge,

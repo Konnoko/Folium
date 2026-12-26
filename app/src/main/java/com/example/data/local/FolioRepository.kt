@@ -20,6 +20,7 @@ import com.example.data.model.BookEntity
 import com.example.data.model.BookWithAnnotationCount
 import com.example.data.model.DocumentFormat
 import com.example.data.model.LibrarySection
+import com.example.data.model.PdfPageTextEntity
 import com.example.reader.CbzEngine
 import com.example.reader.EpubEngine
 import com.example.reader.ExternalDocumentBridge
@@ -28,10 +29,13 @@ import com.example.reader.MangaSeriesTarget
 import com.example.reader.PdfEngine
 import com.example.reader.StarterDocumentsGenerator
 import com.example.ui.library.MangaSeriesGrouper
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -39,6 +43,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class FolioRepository(
     private val context: Context,
@@ -50,9 +55,11 @@ class FolioRepository(
     private val seedMutex = Mutex()
 
     private companion object {
-        const val CURRENT_STARTER_VERSION = 8
+        const val CURRENT_STARTER_VERSION = 9
         const val STARTER_FILE_NAME = "starter_folium_showcase.epub"
         val SAFE_GALLERY_NAME_REGEX = Regex("[^a-zA-Z0-9._-]+")
+        val pdfIndexScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val inFlightPdfIndexIds = ConcurrentHashMap.newKeySet<Long>()
     }
 
     private val booksDir: File
@@ -543,6 +550,9 @@ class FolioRepository(
         }
 
         val newId = dao.insertBook(entity)
+        if (format == DocumentFormat.PDF) {
+            schedulePdfTextIndexing(newId, destFile, expectedPageCount = entity.totalUnits)
+        }
         return entity.copy(id = newId)
     }
 
@@ -687,7 +697,13 @@ class FolioRepository(
             CbzEngine.releaseActiveZip()
         }
         books.forEach { book ->
-            runCatching { File(book.localPath).delete() }
+            val file = File(book.localPath)
+            when (book.documentFormat) {
+                DocumentFormat.PDF -> PdfEngine.evictBook(file)
+                DocumentFormat.CBZ -> CbzEngine.evictBook(file)
+                DocumentFormat.EPUB -> Unit
+            }
+            runCatching { file.delete() }
             book.coverPath?.let { runCatching { File(it).delete() } }
         }
         dao.deleteBooksByIds(books.map { it.id })
@@ -969,5 +985,57 @@ class FolioRepository(
                 }
         }
         return uri.lastPathSegment?.substringAfterLast('/')
+    }
+
+    suspend fun getPdfPageText(bookId: Long, pageIndex: Int): List<String>? = withContext(Dispatchers.IO) {
+        val json = dao.getPdfPageText(bookId, pageIndex) ?: return@withContext null
+        runCatching {
+            org.json.JSONArray(json).let { arr ->
+                List(arr.length()) { arr.optString(it) }
+            }
+        }.getOrNull()
+    }
+
+    suspend fun savePdfPageTexts(bookId: Long, pages: Map<Int, List<String>>) = withContext(Dispatchers.IO) {
+        if (pages.isEmpty()) return@withContext
+        val entities = pages.map { (pageIdx, paragraphs) ->
+            val jsonArr = org.json.JSONArray(paragraphs).toString()
+            PdfPageTextEntity(
+                bookId = bookId,
+                pageIndex = pageIdx,
+                textJson = jsonArr
+            )
+        }
+        dao.insertPdfPageTexts(entities)
+    }
+
+    suspend fun getPdfIndexedPageCount(bookId: Long): Int = withContext(Dispatchers.IO) {
+        dao.getPdfIndexedPageCount(bookId)
+    }
+
+    /**
+     * Triggers serialized background extraction of every PDF page into Room (`pdf_page_texts`)
+     * right after import (or once for legacy unindexed books). Safe to call repeatedly:
+     * deduplicated per [bookId] and serialized inside [PdfEngine.extractAllPagesTextChunked].
+     */
+    fun schedulePdfTextIndexing(bookId: Long, file: File, expectedPageCount: Int = 1) {
+        if (bookId <= 0L || !file.exists()) return
+        if (!inFlightPdfIndexIds.add(bookId)) return
+        pdfIndexScope.launch {
+            try {
+                val indexedCount = dao.getPdfIndexedPageCount(bookId)
+                if (indexedCount >= expectedPageCount.coerceAtLeast(1)) return@launch
+                PdfEngine.extractAllPagesTextChunked(
+                    context = context,
+                    file = file
+                ) { chunk ->
+                    savePdfPageTexts(bookId, chunk)
+                }
+            } catch (_: Throwable) {
+                // Background indexing is best-effort; page rendering never depends on it.
+            } finally {
+                inFlightPdfIndexIds.remove(bookId)
+            }
+        }
     }
 }

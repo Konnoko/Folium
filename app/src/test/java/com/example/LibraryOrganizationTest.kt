@@ -117,9 +117,9 @@ class LibraryOrganizationTest {
         )
         helper.close()
 
-        // Open with REAL Room so Room runs MIGRATION_4_5 AND onValidateSchema!
+        // Open with REAL Room so Room runs migrations up to version 6 AND onValidateSchema!
         val migratedDb = Room.databaseBuilder(context, FolioDatabase::class.java, dbName)
-            .addMigrations(FolioDatabase.MIGRATION_4_5)
+            .addMigrations(FolioDatabase.MIGRATION_4_5, FolioDatabase.MIGRATION_5_6)
             .allowMainThreadQueries()
             .build()
         try {

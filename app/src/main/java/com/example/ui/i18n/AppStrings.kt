@@ -155,6 +155,24 @@ interface FolioStrings {
     val noteInputLabel: String
     val noteInputPlaceholder: String
     val highlightToneLabel: String
+    val highlight: String
+    val highlightedSavedMsg: String
+    val customColorLabel: String
+    val customColorPickerTitle: String
+    val applyColor: String
+    val hueLabel: String
+    val saturationLabel: String
+    val brightnessLabel: String
+    val translateSaveTipTitle: String
+    val translateSaveTipBody: String
+    val translateSaveTipGuideHint: String
+    val translateSaveTipConfirm: String
+    val detectedTranslationTitle: String
+    val saveTranslationAction: String
+    val editAction: String
+    val pasteTranslationAction: String
+    val translationSavedMsg: String
+    val savedNotePopupTitle: String
     val annotationDeleted: String
     // First-launch onboarding guide & Folium folder setup
     val onboardingTitle: String
@@ -440,13 +458,31 @@ private object SpanishStrings : FolioStrings {
     override val noteInputLabel = "Tu nota"
     override val noteInputPlaceholder = "Escribe una reflexión o definición…"
     override val highlightToneLabel = "Tono de subrayado"
+    override val highlight = "Remarcar"
+    override val highlightedSavedMsg = "Texto remarcado"
+    override val customColorLabel = "Color personalizado"
+    override val customColorPickerTitle = "Escoger color"
+    override val applyColor = "Aplicar color"
+    override val hueLabel = "Tono"
+    override val saturationLabel = "Saturación"
+    override val brightnessLabel = "Brillo"
+    override val translateSaveTipTitle = "Guarda tu traducción en la frase"
+    override val translateSaveTipBody = "Al abrir DeepL o Google Traductor, copia la traducción y vuelve a Folium. Detectaremos lo que copiaste para guardarlo sobre la oración remarcada y volver a verlo con un toque."
+    override val translateSaveTipGuideHint = "Puedes volver a consultar este consejo en la Guía interactiva de Folium."
+    override val translateSaveTipConfirm = "Entendido, traducir"
+    override val detectedTranslationTitle = "Traducción detectada"
+    override val saveTranslationAction = "Guardar"
+    override val editAction = "Editar"
+    override val pasteTranslationAction = "Pegar traducción"
+    override val translationSavedMsg = "Traducción guardada en la frase"
+    override val savedNotePopupTitle = "Nota guardada"
     override val annotationDeleted = "Anotación eliminada"
     override val onboardingTitle = "Bienvenido a Folium"
     override val onboardingSubtitle = "Lector de PDF, EPUB y Manga (CBZ). Así es como funciona:"
     override val onboardingTipLibraryTitle = "Organiza Libros y Manga"
     override val onboardingTipLibraryBody = "Pulsa Libros para desplegar Todos, PDF y EPUB, o usa ⋮ en cualquier tarjeta para mover títulos entre Libros y Manga."
-    override val onboardingTipReaderTitle = "Selecciona, anota y traduce"
-    override val onboardingTipReaderBody = "Toca una palabra o haz doble toque en una frase, ajusta los agarradores sin tapar el texto y envíalo directo a DeepL o Google."
+    override val onboardingTipReaderTitle = "Selecciona, remarca y traduce"
+    override val onboardingTipReaderBody = "Toca una palabra o frase para remarcarla o enviarla a DeepL/Google. Si copias la traducción y vuelves, Folium te deja guardarla sobre la oración para verla luego con un solo toque."
     override val onboardingTipGesturesTitle = "Zonas táctiles y Notas"
     override val onboardingTipGesturesBody = "Configura las barras laterales invisibles para pasar página y salta desde Notas directo a la página exacta de cada cita."
     override val onboardingTipAutoHideTitle = "Opciones que se ocultan solas"
@@ -696,13 +732,31 @@ private object EnglishStrings : FolioStrings {
     override val noteInputLabel = "Your note"
     override val noteInputPlaceholder = "Write a thought or definition…"
     override val highlightToneLabel = "Highlight tone"
+    override val highlight = "Highlight"
+    override val highlightedSavedMsg = "Text highlighted"
+    override val customColorLabel = "Custom color"
+    override val customColorPickerTitle = "Pick a color"
+    override val applyColor = "Apply color"
+    override val hueLabel = "Hue"
+    override val saturationLabel = "Saturation"
+    override val brightnessLabel = "Brightness"
+    override val translateSaveTipTitle = "Save your translation on the sentence"
+    override val translateSaveTipBody = "When DeepL or Google Translate opens, copy the translation and return to Folium. We'll detect what you copied so you can save it on the highlighted sentence and read it again with one tap."
+    override val translateSaveTipGuideHint = "You can revisit this tip anytime in the Folium Interactive Guide."
+    override val translateSaveTipConfirm = "Got it, translate"
+    override val detectedTranslationTitle = "Translation detected"
+    override val saveTranslationAction = "Save"
+    override val editAction = "Edit"
+    override val pasteTranslationAction = "Paste translation"
+    override val translationSavedMsg = "Translation saved on sentence"
+    override val savedNotePopupTitle = "Saved note"
     override val annotationDeleted = "Annotation deleted"
     override val onboardingTitle = "Welcome to Folium"
     override val onboardingSubtitle = "Reader for PDF, EPUB, and Manga (CBZ). Here is how it works:"
     override val onboardingTipLibraryTitle = "Organize Books & Manga"
     override val onboardingTipLibraryBody = "Tap Books to smoothly expand All, PDF, and EPUB filters, or open ⋮ on any card to move items between Books and Manga."
-    override val onboardingTipReaderTitle = "Select, annotate & translate"
-    override val onboardingTipReaderBody = "Tap a word or double-tap a sentence, drag the handles without covering text, and send directly to DeepL or Google Translate."
+    override val onboardingTipReaderTitle = "Select, highlight & translate"
+    override val onboardingTipReaderBody = "Tap a word or sentence to highlight it or send to DeepL/Google. Copy the translation and return to save it right on the sentence for one-tap viewing later."
     override val onboardingTipGesturesTitle = "Edge tap zones & Notes"
     override val onboardingTipGesturesBody = "Customize thin edge bars to turn pages and tap any quote in Notes to jump straight to that exact page."
     override val onboardingTipAutoHideTitle = "Auto-hiding controls"

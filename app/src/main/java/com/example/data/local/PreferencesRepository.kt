@@ -47,6 +47,7 @@ class PreferencesRepository(private val context: Context) {
         val TAP_TURN_PAGES = booleanPreferencesKey("tap_turn_pages")
         val HAS_SEEN_TAP_ZONES_GUIDE = booleanPreferencesKey("has_seen_tap_zones_guide")
         val HAS_SEEN_SELECTION_ADJUST_GUIDE = booleanPreferencesKey("has_seen_selection_adjust_guide")
+        val HAS_SEEN_TRANSLATE_SAVE_TIP = booleanPreferencesKey("has_seen_translate_save_tip")
         val PREV_ZONE_X = floatPreferencesKey("prev_zone_x")
         val PREV_ZONE_Y = floatPreferencesKey("prev_zone_y")
         val PREV_ZONE_W = floatPreferencesKey("prev_zone_w")
@@ -89,6 +90,7 @@ class PreferencesRepository(private val context: Context) {
             tapTurnPagesEnabled = prefs[Keys.TAP_TURN_PAGES] ?: true,
             hasSeenTapZonesGuide = prefs[Keys.HAS_SEEN_TAP_ZONES_GUIDE] ?: false,
             hasSeenSelectionAdjustGuide = prefs[Keys.HAS_SEEN_SELECTION_ADJUST_GUIDE] ?: false,
+            hasSeenTranslateSaveTip = prefs[Keys.HAS_SEEN_TRANSLATE_SAVE_TIP] ?: false,
             tapZoneConfig = TapZoneConfig(
                 prevZone = SingleTapZone(
                     xFraction = prefs[Keys.PREV_ZONE_X] ?: TapZoneConfig.defaultPrevZone().xFraction,
@@ -209,6 +211,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun markSelectionAdjustGuideSeen() {
         context.readerDataStore.edit { it[Keys.HAS_SEEN_SELECTION_ADJUST_GUIDE] = true }
+    }
+
+    suspend fun markTranslateSaveTipSeen() {
+        context.readerDataStore.edit { it[Keys.HAS_SEEN_TRANSLATE_SAVE_TIP] = true }
     }
 
     suspend fun setTapZoneConfig(config: TapZoneConfig) {

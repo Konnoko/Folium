@@ -201,6 +201,7 @@ data class ReaderPreferences(
     val tapTurnPagesEnabled: Boolean = true,
     val hasSeenTapZonesGuide: Boolean = false,
     val hasSeenSelectionAdjustGuide: Boolean = false,
+    val hasSeenTranslateSaveTip: Boolean = false,
     val tapZoneConfig: TapZoneConfig = TapZoneConfig(),
     val autoScanFoliumFolder: Boolean = true,
     val foliumFolderUri: String? = null,
@@ -294,6 +295,26 @@ data class AnnotationEntity(
     val section: LibrarySection
         get() = LibrarySection.fromId(librarySection)
 }
+
+@Immutable
+@Entity(
+    tableName = "pdf_page_texts",
+    primaryKeys = ["bookId", "pageIndex"],
+    foreignKeys = [
+        ForeignKey(
+            entity = BookEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["bookId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["bookId"])]
+)
+data class PdfPageTextEntity(
+    val bookId: Long,
+    val pageIndex: Int,
+    val textJson: String
+)
 
 @Immutable
 data class BookWithAnnotationCount(

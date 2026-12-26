@@ -25,8 +25,8 @@ import androidx.compose.ui.unit.IntSize
  * never feel sluggish or delayed.
  */
 object FoliumMotion {
-    const val ENTER_DURATION_MS = 200
-    const val EXIT_DURATION_MS = 140
+    const val ENTER_DURATION_MS = 250
+    const val EXIT_DURATION_MS = 180
 
     val EditorialDecelEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
     val EditorialExitEasing = CubicBezierEasing(0.18f, 0.9f, 0.25f, 1f)
@@ -50,6 +50,13 @@ object FoliumMotion {
         dampingRatio = 0.94f,
         stiffness = 520f
     )
+
+    // Calm, unhurried Notion-style tab transition (400ms total) tuned for relaxing reading.
+    val NotionGlideEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val NotionExitEasing = CubicBezierEasing(0.4f, 0f, 1f, 1f)
+    const val NOTION_TAB_INDICATOR_MS = 400
+    const val NOTION_TAB_OUT_MS = 130
+    const val NOTION_TAB_IN_MS = 270
 
     val screenEnter: EnterTransition =
         fadeIn(tween(ENTER_DURATION_MS, easing = EditorialDecelEasing)) +

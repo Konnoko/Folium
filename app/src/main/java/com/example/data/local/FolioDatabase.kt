@@ -8,10 +8,11 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.AnnotationEntity
 import com.example.data.model.BookEntity
+import com.example.data.model.PdfPageTextEntity
 
 @Database(
-    entities = [BookEntity::class, AnnotationEntity::class],
-    version = 5,
+    entities = [BookEntity::class, AnnotationEntity::class, PdfPageTextEntity::class],
+    version = 6,
     exportSchema = false
 )
 abstract class FolioDatabase : RoomDatabase() {
@@ -99,6 +100,23 @@ abstract class FolioDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pdf_page_texts` (
+                        `bookId` INTEGER NOT NULL,
+                        `pageIndex` INTEGER NOT NULL,
+                        `textJson` TEXT NOT NULL,
+                        PRIMARY KEY(`bookId`, `pageIndex`),
+                        FOREIGN KEY(`bookId`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pdf_page_texts_bookId` ON `pdf_page_texts` (`bookId`)")
+            }
+        }
+
         fun getInstance(context: Context): FolioDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -106,7 +124,7 @@ abstract class FolioDatabase : RoomDatabase() {
                     FolioDatabase::class.java,
                     "folio_reader.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

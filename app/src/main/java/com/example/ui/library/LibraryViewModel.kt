@@ -20,6 +20,7 @@ import com.example.data.model.DocumentFormat
 import com.example.data.model.LibrarySection
 import com.example.data.model.LibraryViewMode
 import com.example.data.model.ReaderPreferences
+import coil.imageLoader
 import com.example.data.model.TranslatorPreference
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +74,8 @@ class LibraryViewModel(
 ) : AndroidViewModel(application) {
 
     private val filterFlow = MutableStateFlow(LibraryFilter.ALL)
+    @Volatile
+    private var activeFilterForImport: LibraryFilter = LibraryFilter.ALL
     private val booksSubFilterFlow = MutableStateFlow(BooksSubFilter.ALL)
     private val searchQueryFlow = MutableStateFlow("")
     private val isImportingFlow = MutableStateFlow(false)
@@ -84,6 +87,18 @@ class LibraryViewModel(
     val preferences: StateFlow<ReaderPreferences> = loadedPreferences
         .map { it ?: ReaderPreferences() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, ReaderPreferences())
+
+    private var lastFavoritesInput: List<BookWithAnnotationCount>? = null
+    private var cachedGroupedFavorites: List<LibraryDisplayItem> = emptyList()
+
+    private var lastNonFavoritesInput: List<BookWithAnnotationCount>? = null
+    private var cachedGroupedAll: List<LibraryDisplayItem> = emptyList()
+
+    private var lastBooksInput: List<BookWithAnnotationCount>? = null
+    private var cachedGroupedBooks: List<LibraryDisplayItem> = emptyList()
+
+    private var lastMangaInput: List<BookWithAnnotationCount>? = null
+    private var cachedGroupedManga: List<LibraryDisplayItem> = emptyList()
 
     val uiState: StateFlow<LibraryUiState> = combine(
         combine(repository.booksWithCounts, repository.allAnnotationsWithBooks) { books, notes ->
@@ -113,10 +128,37 @@ class LibraryViewModel(
         }
         val mangaFilteredRaw = matchingAllBooks.filter { it.book.section == LibrarySection.MANGA }
 
-        val groupedFavorites = MangaSeriesGrouper.groupManga(allFavoritesRaw, shouldGroupManga = true)
-        val groupedAll = MangaSeriesGrouper.groupManga(allNonFavoritesRaw, shouldGroupManga = true)
-        val groupedBooks = MangaSeriesGrouper.groupManga(booksFilteredRaw, shouldGroupManga = false)
-        val groupedManga = MangaSeriesGrouper.groupManga(mangaFilteredRaw, shouldGroupManga = true)
+        val groupedFavorites = if (allFavoritesRaw == lastFavoritesInput) {
+            cachedGroupedFavorites
+        } else {
+            lastFavoritesInput = allFavoritesRaw
+            MangaSeriesGrouper.groupManga(allFavoritesRaw, shouldGroupManga = true)
+                .also { cachedGroupedFavorites = it }
+        }
+
+        val groupedAll = if (allNonFavoritesRaw == lastNonFavoritesInput) {
+            cachedGroupedAll
+        } else {
+            lastNonFavoritesInput = allNonFavoritesRaw
+            MangaSeriesGrouper.groupManga(allNonFavoritesRaw, shouldGroupManga = true)
+                .also { cachedGroupedAll = it }
+        }
+
+        val groupedBooks = if (booksFilteredRaw == lastBooksInput) {
+            cachedGroupedBooks
+        } else {
+            lastBooksInput = booksFilteredRaw
+            MangaSeriesGrouper.groupManga(booksFilteredRaw, shouldGroupManga = false)
+                .also { cachedGroupedBooks = it }
+        }
+
+        val groupedManga = if (mangaFilteredRaw == lastMangaInput) {
+            cachedGroupedManga
+        } else {
+            lastMangaInput = mangaFilteredRaw
+            MangaSeriesGrouper.groupManga(mangaFilteredRaw, shouldGroupManga = true)
+                .also { cachedGroupedManga = it }
+        }
 
         val favoriteBooks = if (filter == LibraryFilter.ALL) allFavoritesRaw else emptyList()
         val filteredBooks = when (filter) {
@@ -218,7 +260,16 @@ class LibraryViewModel(
     }
 
     fun setFilter(filter: LibraryFilter) {
+        activeFilterForImport = filter
         filterFlow.value = filter
+    }
+
+    /**
+     * Tracks the settled pager tab for import defaults without re-emitting [uiState]
+     * or forcing a full [LibraryScreen] recomposition right after every swipe animation.
+     */
+    fun recordActiveFilter(filter: LibraryFilter) {
+        activeFilterForImport = filter
     }
 
     fun setBooksSubFilter(subFilter: BooksSubFilter) {
@@ -399,9 +450,13 @@ class LibraryViewModel(
     ) {
         viewModelScope.launch {
             val result = repository.setCustomBookCover(book.id, imageUri)
-            result.onSuccess { newPath ->
-                book.coverPath?.let(CoverBitmapCache::remove)
-                CoverBitmapCache.remove(newPath)
+            result.onSuccess {
+                val memCache = getApplication<Application>().imageLoader.memoryCache
+                book.coverPath?.takeIf { it.isNotBlank() }?.let { oldPath ->
+                    memCache?.keys
+                        ?.filter { it.key == oldPath || it.key.startsWith("$oldPath|") }
+                        ?.forEach { memCache.remove(it) }
+                }
                 statusMessageFlow.value = successMessage
             }.onFailure { err ->
                 statusMessageFlow.value = err.message ?: errorMessage
@@ -412,7 +467,7 @@ class LibraryViewModel(
     fun importDocument(uri: Uri, onImported: (Long) -> Unit = {}) {
         viewModelScope.launch {
             isImportingFlow.value = true
-            val preferredSection = when (filterFlow.value) {
+            val preferredSection = when (activeFilterForImport) {
                 LibraryFilter.MANGA -> LibrarySection.MANGA
                 LibraryFilter.BOOKS -> LibrarySection.BOOKS
                 else -> null

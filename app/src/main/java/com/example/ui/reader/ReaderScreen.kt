@@ -66,6 +66,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -97,9 +98,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -107,9 +110,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.UserGeminiKeyStore
+import com.example.data.model.AnnotationEntity
 import com.example.data.model.DocumentFormat
 import com.example.data.model.LibrarySection
 import com.example.data.model.ReadingTheme
@@ -161,6 +168,21 @@ private enum class CropOverlayMode {
     CROP
 }
 
+private data class PendingExternalTranslation(
+    val target: TranslatorTarget,
+    val quote: String,
+    val unitIndex: Int,
+    val initialClipboard: String?
+)
+
+private fun readClipboardText(context: Context): String? = runCatching {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        ?: return@runCatching null
+    val clip = clipboard.primaryClip ?: return@runCatching null
+    if (clip.itemCount <= 0) return@runCatching null
+    clip.getItemAt(0)?.coerceToText(context)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+}.getOrNull()
+
 @Composable
 fun ReaderScreen(
     viewModel: ReaderViewModel,
@@ -195,6 +217,11 @@ fun ReaderScreen(
     var lastCropPageIndex by remember { mutableStateOf(0) }
     var lastCropIsCbz by remember { mutableStateOf(false) }
     var missingTranslatorPrompt by remember { mutableStateOf<Pair<TranslatorTarget, String>?>(null) }
+    var pendingExternalTranslation by remember { mutableStateOf<PendingExternalTranslation?>(null) }
+    var detectedClipboardTranslation by remember { mutableStateOf<String?>(null) }
+    var pendingTranslateTipAction by remember { mutableStateOf<Pair<TranslatorTarget, String>?>(null) }
+    var viewingSavedAnnotation by remember { mutableStateOf<AnnotationEntity?>(null) }
+    var resumeCheckTick by remember { mutableIntStateOf(0) }
 
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -233,6 +260,14 @@ fun ReaderScreen(
         }
     }
 
+    LaunchedEffect(pageScale, isPdf, uiState.pdfViewMode) {
+        if (!isPdf || uiState.pdfViewMode != PdfViewMode.PAGE) return@LaunchedEffect
+        if (pageScale >= 1.45f) {
+            kotlinx.coroutines.delay(120L)
+        }
+        viewModel.updatePdfZoomScale(pageScale)
+    }
+
     var showOcrCropOverlay by remember { mutableStateOf(false) }
     var cropOverlayMode by remember { mutableStateOf(CropOverlayMode.TRANSLATE) }
     var isSavingCropOnly by remember { mutableStateOf(false) }
@@ -253,7 +288,10 @@ fun ReaderScreen(
         uiState.showAnnotationEditor ||
         uiState.activeSelection != null ||
         (prefs.tapTurnPagesEnabled && !prefs.hasSeenTapZonesGuide) ||
-        missingTranslatorPrompt != null
+        missingTranslatorPrompt != null ||
+        detectedClipboardTranslation != null ||
+        pendingTranslateTipAction != null ||
+        viewingSavedAnnotation != null
 
     LaunchedEffect(
         showReaderChrome,
@@ -588,15 +626,68 @@ fun ReaderScreen(
         }
     }
 
-    val handleTranslate: (TranslatorTarget, String) -> Unit = { target, text ->
-        when (val res = TranslatorLauncher.launchTranslator(context, text, target)) {
-            is TranslatorLaunchResult.Launched -> Unit
+    val launchTranslatorAndTrack: (TranslatorTarget, String) -> Unit = { target, text ->
+        val cleanText = text.trim()
+        val initialClip = readClipboardText(context)
+        when (val res = TranslatorLauncher.launchTranslator(context, cleanText, target)) {
+            is TranslatorLaunchResult.Launched -> {
+                if (!uiState.isExternalUnsaved && cleanText.isNotEmpty()) {
+                    pendingExternalTranslation = PendingExternalTranslation(
+                        target = target,
+                        quote = cleanText,
+                        unitIndex = uiState.currentUnit,
+                        initialClipboard = initialClip
+                    )
+                    detectedClipboardTranslation = null
+                }
+            }
             is TranslatorLaunchResult.AppNotInstalled -> {
                 missingTranslatorPrompt = res.target to text
             }
             is TranslatorLaunchResult.Error -> {
                 viewModel.showStatus(res.message)
             }
+        }
+    }
+
+    val handleTranslate: (TranslatorTarget, String) -> Unit = { target, text ->
+        if (!prefs.hasSeenTranslateSaveTip && !uiState.isExternalUnsaved) {
+            pendingTranslateTipAction = target to text
+        } else {
+            launchTranslatorAndTrack(target, text)
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val windowInfo = LocalWindowInfo.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeCheckTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(uiState.currentUnit) {
+        val pending = pendingExternalTranslation
+        if (pending != null && pending.unitIndex != uiState.currentUnit) {
+            pendingExternalTranslation = null
+            detectedClipboardTranslation = null
+        }
+    }
+
+    LaunchedEffect(pendingExternalTranslation, windowInfo.isWindowFocused, resumeCheckTick) {
+        val pending = pendingExternalTranslation ?: return@LaunchedEffect
+        if (!windowInfo.isWindowFocused || detectedClipboardTranslation != null) return@LaunchedEffect
+        if (pending.unitIndex != uiState.currentUnit) return@LaunchedEffect
+        kotlinx.coroutines.delay(140L)
+        val clip = readClipboardText(context) ?: return@LaunchedEffect
+        val isDifferentFromQuote = !clip.equals(pending.quote, ignoreCase = true)
+        val isDifferentFromInitial = pending.initialClipboard == null || !clip.equals(pending.initialClipboard, ignoreCase = false)
+        if (isDifferentFromQuote && isDifferentFromInitial) {
+            detectedClipboardTranslation = clip
         }
     }
 
@@ -656,7 +747,7 @@ fun ReaderScreen(
             val readerViewKey = when {
                 uiState.isLoading -> "loading"
                 uiState.errorMessage != null -> "error"
-                isPdf -> "pdf_${uiState.pdfViewMode.name}_${uiState.currentUnit}"
+                isPdf -> "pdf_${uiState.pdfViewMode.name}"
                 isCbz -> "cbz"
                 else -> "epub_${uiState.currentUnit}"
             }
@@ -705,7 +796,8 @@ fun ReaderScreen(
                                 onRevealChrome = revealReaderChrome,
                                 onSwitchToTextSelection = { viewModel.setPdfViewMode(PdfViewMode.TEXT) },
                                 onScanPageText = { uiState.pdfBitmap?.let(runBitmapOcr) },
-                                onCropPagePanel = { uiState.pdfBitmap?.let(runBitmapCropOnly) }
+                                onCropPagePanel = { uiState.pdfBitmap?.let(runBitmapCropOnly) },
+                                onViewportWidthChanged = viewModel::updatePdfViewportWidth
                             )
                         } else {
                             PdfTextReflowViewer(
@@ -724,6 +816,7 @@ fun ReaderScreen(
                                 onUpdateRange = { blockIdx, text, newRange ->
                                     viewModel.updateSelectionRange(blockIdx, text, newRange)
                                 },
+                                onTapAnnotation = { ann -> viewingSavedAnnotation = ann },
                                 onBackToPageMode = { viewModel.setPdfViewMode(PdfViewMode.PAGE) }
                             )
                         }
@@ -794,7 +887,8 @@ fun ReaderScreen(
                                             },
                                             onUpdateRange = { newRange ->
                                                 viewModel.updateSelectionRange(idx, block.text, newRange)
-                                            }
+                                            },
+                                            onTapAnnotation = { ann -> viewingSavedAnnotation = ann }
                                         )
                                     }
                                 }
@@ -1047,6 +1141,13 @@ fun ReaderScreen(
                             onTranslate = { target ->
                                 handleTranslate(target, currentSelection.selectedText)
                             },
+                            onHighlight = { toneId ->
+                                if (uiState.isExternalUnsaved) {
+                                    viewModel.showStatus(s.externalSaveRequiredMsg)
+                                } else {
+                                    viewModel.quickHighlightSelection(toneId, s.highlightedSavedMsg)
+                                }
+                            },
                             onAnnotate = {
                                 if (uiState.isExternalUnsaved) {
                                     viewModel.showStatus(s.externalSaveRequiredMsg)
@@ -1059,7 +1160,25 @@ fun ReaderScreen(
                                 clipboard.setPrimaryClip(ClipData.newPlainText("Folium", currentSelection.selectedText))
                                 viewModel.showStatus(s.copiedToClipboard)
                             },
-                            onDismiss = viewModel::clearSelection
+                            onDismiss = viewModel::clearSelection,
+                            onPasteTranslation = if (
+                                pendingExternalTranslation != null &&
+                                detectedClipboardTranslation == null &&
+                                !uiState.isExternalUnsaved
+                            ) {
+                                {
+                                    val pending = pendingExternalTranslation
+                                    val clip = readClipboardText(context)
+                                    if (pending != null && !clip.isNullOrBlank() && !clip.equals(pending.quote, ignoreCase = true)) {
+                                        detectedClipboardTranslation = clip
+                                    } else {
+                                        viewModel.openAnnotationEditorWithQuoteAndNote(
+                                            quote = currentSelection.selectedText,
+                                            note = clip.orEmpty()
+                                        )
+                                    }
+                                }
+                            } else null
                         )
                     } else {
                         ReaderBottomNavigator(
@@ -1072,6 +1191,49 @@ fun ReaderScreen(
                             onOpenToc = { showTocSheet = true }
                         )
                     }
+                }
+            }
+
+            // Detected clipboard translation quick-save banner
+            val pendingForBanner = pendingExternalTranslation
+            val detectedForBanner = detectedClipboardTranslation
+            AnimatedVisibility(
+                visible = pendingForBanner != null && detectedForBanner != null && !uiState.showAnnotationEditor,
+                enter = fadeIn(tween(180, easing = FoliumMotion.EditorialDecelEasing)) +
+                    slideInVertically(tween(220, easing = FoliumMotion.EditorialDecelEasing)) { it },
+                exit = fadeOut(tween(140, easing = FoliumMotion.EditorialExitEasing)) +
+                    slideOutVertically(tween(160, easing = FoliumMotion.EditorialExitEasing)) { it },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(6f)
+            ) {
+                if (pendingForBanner != null && detectedForBanner != null) {
+                    PendingTranslationSaveBanner(
+                        quote = pendingForBanner.quote,
+                        translatedText = detectedForBanner,
+                        onSave = { toneId ->
+                            viewModel.saveQuickTranslation(
+                                selectedText = pendingForBanner.quote,
+                                translation = detectedForBanner,
+                                toneId = toneId,
+                                statusMessage = s.translationSavedMsg
+                            )
+                            pendingExternalTranslation = null
+                            detectedClipboardTranslation = null
+                        },
+                        onEdit = {
+                            viewModel.openAnnotationEditorWithQuoteAndNote(
+                                quote = pendingForBanner.quote,
+                                note = detectedForBanner
+                            )
+                            pendingExternalTranslation = null
+                            detectedClipboardTranslation = null
+                        },
+                        onDismiss = {
+                            pendingExternalTranslation = null
+                            detectedClipboardTranslation = null
+                        }
+                    )
                 }
             }
 
@@ -1215,6 +1377,7 @@ fun ReaderScreen(
     AnnotationEditorSheet(
         visible = uiState.showAnnotationEditor,
         initialQuote = uiState.draftAnnotationText,
+        initialNote = uiState.draftAnnotationNote,
         existingAnnotation = uiState.editingAnnotation,
         onSave = viewModel::saveAnnotation,
         onDelete = viewModel::deleteAnnotation,
@@ -1458,6 +1621,41 @@ fun ReaderScreen(
             }
         )
     }
+
+    // First-time tip explaining how to copy & save translations back into Folium
+    val tipAction = pendingTranslateTipAction
+    if (tipAction != null) {
+        TranslateSaveTipDialog(
+            onConfirm = {
+                pendingTranslateTipAction = null
+                viewModel.markTranslateSaveTipSeen()
+                launchTranslatorAndTrack(tipAction.first, tipAction.second)
+            },
+            onDismiss = {
+                pendingTranslateTipAction = null
+                viewModel.markTranslateSaveTipSeen()
+            }
+        )
+    }
+
+    // One-tap popup showing a saved translation or note directly on the highlighted sentence
+    val activeSavedAnn = viewingSavedAnnotation
+    if (activeSavedAnn != null) {
+        SavedAnnotationPopupDialog(
+            annotation = activeSavedAnn,
+            isDarkMode = prefs.readingTheme.isDark,
+            onCopyNote = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Folium", activeSavedAnn.note))
+                viewModel.showStatus(s.copiedToClipboard)
+            },
+            onEdit = {
+                viewingSavedAnnotation = null
+                viewModel.openEditAnnotation(activeSavedAnn)
+            },
+            onDismiss = { viewingSavedAnnotation = null }
+        )
+    }
     }
     }
 }
@@ -1631,18 +1829,25 @@ private fun PdfPageViewer(
     onRevealChrome: () -> Unit,
     onSwitchToTextSelection: () -> Unit,
     onScanPageText: () -> Unit,
-    onCropPagePanel: () -> Unit
+    onCropPagePanel: () -> Unit,
+    onViewportWidthChanged: (Int) -> Unit = {}
 ) {
     val s = LocalFolioStrings.current
     val latestOnTransform by rememberUpdatedState(onTransform)
     val latestOnDoubleTapZoom by rememberUpdatedState(onDoubleTapZoom)
     val latestOnRevealChrome by rememberUpdatedState(onRevealChrome)
+    val latestOnViewportWidthChanged by rememberUpdatedState(onViewportWidthChanged)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clipToBounds()
             .background(MaterialTheme.colorScheme.background)
+            .onSizeChanged { size ->
+                if (size.width > 0) {
+                    latestOnViewportWidthChanged(size.width)
+                }
+            }
             .pointerInput(uiState.currentUnit) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     latestOnTransform(pan, zoom)
@@ -1691,6 +1896,16 @@ private fun PdfPageViewer(
                         translationY = offVal.y
                     }
             )
+            if (uiState.isPdfPageLoading) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                )
+            }
         }
 
         val pillEnter = remember {
@@ -1824,6 +2039,7 @@ private fun PdfTextReflowViewer(
     onTapWord: (Int, String, Int) -> Unit,
     onDoubleTapSentence: (Int, String, Int) -> Unit,
     onUpdateRange: (Int, String, IntRange) -> Unit,
+    onTapAnnotation: ((AnnotationEntity) -> Unit)? = null,
     onBackToPageMode: () -> Unit
 ) {
     val s = LocalFolioStrings.current
@@ -1889,7 +2105,8 @@ private fun PdfTextReflowViewer(
                         activeSelection = activeSelection,
                         onTapWord = { offset -> onTapWord(idx, para, offset) },
                         onDoubleTapSentence = { offset -> onDoubleTapSentence(idx, para, offset) },
-                        onUpdateRange = { newRange -> onUpdateRange(idx, para, newRange) }
+                        onUpdateRange = { newRange -> onUpdateRange(idx, para, newRange) },
+                        onTapAnnotation = onTapAnnotation
                     )
                 }
             }

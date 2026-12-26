@@ -1,15 +1,18 @@
 package com.example.ui.library
 
+import android.app.Activity
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import com.example.util.FoliumPerfMonitor
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -21,11 +24,12 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,8 +58,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -94,9 +96,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -107,15 +109,16 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -127,6 +130,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -199,11 +204,13 @@ fun LibraryScreen(
         }
     }
 
-    val pagerState = rememberPagerState(
-        initialPage = uiState.selectedFilter.ordinal,
-        pageCount = { LibraryFilter.entries.size }
-    )
-    val pagerScope = rememberCoroutineScope()
+    var selectedTabIndex by rememberSaveable { mutableIntStateOf(uiState.selectedFilter.ordinal) }
+    var displayedTabIndex by rememberSaveable { mutableIntStateOf(selectedTabIndex) }
+    val indicatorPos = remember { Animatable(selectedTabIndex.toFloat()) }
+    val transitionScrimAlpha = remember { Animatable(0f) }
+    val contentRisePx = remember { Animatable(0f) }
+    var tabTransitionJob by remember { mutableStateOf<Job?>(null) }
+    val tabScope = rememberCoroutineScope()
     val allGridState = rememberLazyGridState()
     val booksGridState = rememberLazyGridState()
     val mangaGridState = rememberLazyGridState()
@@ -214,14 +221,85 @@ fun LibraryScreen(
     val hideOffsetThresholdPx = with(density) { 56.dp.roundToPx() }
     val showUpThresholdPx = with(density) { 24.dp.toPx() }
     val downTriggerSlopPx = with(density) { 6.dp.toPx() }
+    val riseDistancePx = with(density) { 10.dp.toPx() }
+    val swipeThresholdPx = with(density) { 48.dp.toPx() }
+    val subfilterGuardHeightPx = with(density) { 58.dp.toPx() }
+    val currentSelectedTabIndex by rememberUpdatedState(selectedTabIndex)
+
+    val selectTab: (Int) -> Unit = { targetPage ->
+        val clamped = targetPage.coerceIn(0, LibraryFilter.entries.lastIndex)
+        if (clamped != selectedTabIndex) {
+            val fromLabel = LibraryFilter.entries.getOrNull(selectedTabIndex)?.name ?: "?"
+            val toLabel = LibraryFilter.entries.getOrNull(clamped)?.name ?: "?"
+            selectedTabIndex = clamped
+            viewModel.recordActiveFilter(LibraryFilter.entries[clamped])
+            val activity = context as? Activity
+            tabTransitionJob?.cancel()
+            tabTransitionJob = tabScope.launch {
+                FoliumPerfMonitor.startTabTransition(activity, "$fromLabel->$toLabel")
+                try {
+                    coroutineScope {
+                        // Continuous calm underline glide across the full transition.
+                        launch {
+                            indicatorPos.animateTo(
+                                targetValue = clamped.toFloat(),
+                                animationSpec = tween(
+                                    durationMillis = FoliumMotion.NOTION_TAB_INDICATOR_MS,
+                                    easing = FoliumMotion.NotionGlideEasing
+                                )
+                            )
+                        }
+                        // Two-beat paper dissolve: flat background veil (zero offscreen saveLayer)
+                        // -> silent swap between already-warm grids -> calm lift & 10dp settle.
+                        val remainingOutMs = ((1f - transitionScrimAlpha.value) * FoliumMotion.NOTION_TAB_OUT_MS)
+                            .toInt()
+                            .coerceAtLeast(40)
+                        transitionScrimAlpha.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = remainingOutMs,
+                                easing = FoliumMotion.NotionExitEasing
+                            )
+                        )
+                        displayedTabIndex = clamped
+                        contentRisePx.snapTo(riseDistancePx)
+                        withFrameNanos { }
+                        coroutineScope {
+                            launch {
+                                transitionScrimAlpha.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = tween(
+                                        durationMillis = FoliumMotion.NOTION_TAB_IN_MS,
+                                        easing = FoliumMotion.NotionGlideEasing
+                                    )
+                                )
+                            }
+                            launch {
+                                contentRisePx.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = tween(
+                                        durationMillis = FoliumMotion.NOTION_TAB_IN_MS,
+                                        easing = FoliumMotion.NotionGlideEasing
+                                    )
+                                )
+                            }
+                        }
+                    }
+                } finally {
+                    FoliumPerfMonitor.stopTabTransition()
+                }
+            }
+        }
+    }
+    val currentSelectTab by rememberUpdatedState(selectTab)
 
     var isMenuHidden by rememberSaveable { mutableStateOf(false) }
     var upScrollAccumPx by remember { mutableFloatStateOf(0f) }
     var downScrollAccumPx by remember { mutableFloatStateOf(0f) }
 
-    val currentIsAtTop by remember(pagerState, uiState.booksSubFilter, topRestThresholdPx) {
+    val currentIsAtTop by remember(uiState.booksSubFilter, topRestThresholdPx) {
         derivedStateOf {
-            val filter = LibraryFilter.entries[pagerState.currentPage]
+            val filter = LibraryFilter.entries[selectedTabIndex]
             when {
                 filter == LibraryFilter.ALL ->
                     allGridState.firstVisibleItemIndex == 0 &&
@@ -239,9 +317,9 @@ fun LibraryScreen(
         }
     }
 
-    val currentPastHidePoint by remember(pagerState, uiState.booksSubFilter, hideOffsetThresholdPx) {
+    val currentPastHidePoint by remember(uiState.booksSubFilter, hideOffsetThresholdPx) {
         derivedStateOf {
-            val filter = LibraryFilter.entries[pagerState.currentPage]
+            val filter = LibraryFilter.entries[selectedTabIndex]
             val (index, offset) = when {
                 filter == LibraryFilter.ALL ->
                     allGridState.firstVisibleItemIndex to allGridState.firstVisibleItemScrollOffset
@@ -286,11 +364,8 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(pagerState.settledPage) {
-        val settledFilter = LibraryFilter.entries[pagerState.settledPage]
-        if (uiState.selectedFilter != settledFilter) {
-            viewModel.setFilter(settledFilter)
-        }
+    LaunchedEffect(Unit) {
+        viewModel.recordActiveFilter(LibraryFilter.entries[selectedTabIndex])
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -584,15 +659,10 @@ fun LibraryScreen(
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 SlidingFilterTabBar(
                                     labels = listOf(s.filterAll, s.filterBooks, s.filterCbz),
-                                    pagerState = pagerState,
+                                    indicatorPositionProvider = { indicatorPos.value },
                                     onSelectTab = { targetPage ->
                                         if (!isMenuHidden) {
-                                            pagerScope.launch {
-                                                pagerState.animateScrollToPage(
-                                                    page = targetPage,
-                                                    animationSpec = FoliumMotion.PagerSpring
-                                                )
-                                            }
+                                            selectTab(targetPage)
                                         }
                                     },
                                     modifier = Modifier
@@ -663,9 +733,8 @@ fun LibraryScreen(
                                 else -> 1
                             }
 
-                            HorizontalPager(
-                                state = pagerState,
-                                beyondViewportPageCount = 1,
+                            val pageBgColor = MaterialTheme.colorScheme.background
+                            Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clipToBounds()
@@ -675,8 +744,132 @@ fun LibraryScreen(
                                             pagerWidthPx = size.width
                                         }
                                     }
-                            ) { page ->
-                        when (LibraryFilter.entries[page]) {
+                                    .pointerInput(swipeThresholdPx, subfilterGuardHeightPx) {
+                                        val touchSlop = viewConfiguration.touchSlop
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(
+                                                requireUnconsumed = false,
+                                                pass = PointerEventPass.Initial
+                                            )
+                                            // Yield to horizontal subfilter chip scrolling near the top of the Books tab
+                                            val onBooksTopRow = currentSelectedTabIndex == LibraryFilter.BOOKS.ordinal &&
+                                                booksGridState.firstVisibleItemIndex == 0 &&
+                                                booksGridState.firstVisibleItemScrollOffset < subfilterGuardHeightPx.toInt() &&
+                                                down.position.y < subfilterGuardHeightPx
+                                            if (onBooksTopRow) {
+                                                return@awaitEachGesture
+                                            }
+                                            val pointerId = down.id
+                                            var totalDx = 0f
+                                            var totalDy = 0f
+                                            var isHorizontalSwipe = false
+                                            var isVerticalScroll = false
+                                            val maxIndex = LibraryFilter.entries.lastIndex
+                                            val peekDenominator = (size.width * 0.45f).coerceAtLeast(1f)
+
+                                            while (true) {
+                                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                                if (!change.pressed) break
+                                                val delta = change.position - change.previousPosition
+                                                totalDx += delta.x
+                                                totalDy += delta.y
+
+                                                if (!isHorizontalSwipe && !isVerticalScroll) {
+                                                    val absX = kotlin.math.abs(totalDx)
+                                                    val absY = kotlin.math.abs(totalDy)
+                                                    if (absX > touchSlop && absX > absY * 1.2f) {
+                                                        isHorizontalSwipe = true
+                                                        tabTransitionJob?.cancel()
+                                                    } else if (absY > touchSlop && absY > absX * 1.2f) {
+                                                        isVerticalScroll = true
+                                                    }
+                                                }
+
+                                                if (isHorizontalSwipe) {
+                                                    change.consume()
+                                                    val base = currentSelectedTabIndex.toFloat()
+                                                    val rawPeek = (-totalDx / peekDenominator).coerceIn(-0.32f, 0.32f)
+                                                    val targetPos = (base + rawPeek).coerceIn(0f, maxIndex.toFloat())
+                                                    tabScope.launch {
+                                                        indicatorPos.snapTo(targetPos)
+                                                    }
+                                                }
+                                            }
+
+                                            if (isHorizontalSwipe) {
+                                                val base = currentSelectedTabIndex
+                                                val target = when {
+                                                    kotlin.math.abs(totalDx) >= swipeThresholdPx && totalDx < 0f -> base + 1
+                                                    kotlin.math.abs(totalDx) >= swipeThresholdPx && totalDx > 0f -> base - 1
+                                                    else -> base
+                                                }.coerceIn(0, maxIndex)
+
+                                                if (target != base) {
+                                                    currentSelectTab(target)
+                                                } else {
+                                                    tabScope.launch {
+                                                        coroutineScope {
+                                                            launch {
+                                                                indicatorPos.animateTo(
+                                                                    targetValue = base.toFloat(),
+                                                                    animationSpec = tween(
+                                                                        durationMillis = 220,
+                                                                        easing = FoliumMotion.NotionGlideEasing
+                                                                    )
+                                                                )
+                                                            }
+                                                            if (transitionScrimAlpha.value > 0f) {
+                                                                launch {
+                                                                    transitionScrimAlpha.animateTo(
+                                                                        targetValue = 0f,
+                                                                        animationSpec = tween(
+                                                                            durationMillis = 180,
+                                                                            easing = FoliumMotion.NotionGlideEasing
+                                                                        )
+                                                                    )
+                                                                }
+                                                            }
+                                                            if (contentRisePx.value > 0f) {
+                                                                launch {
+                                                                    contentRisePx.animateTo(
+                                                                        targetValue = 0f,
+                                                                        animationSpec = tween(
+                                                                            durationMillis = 180,
+                                                                            easing = FoliumMotion.NotionGlideEasing
+                                                                        )
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            ) {
+                        LibraryFilter.entries.forEachIndexed { page, filter ->
+                            val isDisplayed = displayedTabIndex == page
+                            val isActivePage = isDisplayed
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(if (isDisplayed) 1f else 0f)
+                                    .graphicsLayer {
+                                        translationY = if (isDisplayed) contentRisePx.value else 0f
+                                    }
+                                    .layout { measurable, constraints ->
+                                        val placeable = measurable.measure(constraints)
+                                        layout(placeable.width, placeable.height) {
+                                            // Keep all 3 grids warm & measured so scroll positions persist,
+                                            // but skip placing inactive tabs (0 draw cost, 0 hit-testing).
+                                            if (isDisplayed) {
+                                                placeable.place(0, 0)
+                                            }
+                                        }
+                                    }
+                            ) {
+                        when (filter) {
                             LibraryFilter.ALL -> {
                                 val allEmpty = uiState.allDisplayItems.isEmpty() &&
                                     uiState.favoriteDisplayItems.isEmpty()
@@ -695,7 +888,7 @@ fun LibraryScreen(
                                                 isGrid = isGrid,
                                                 onToggleGrid = viewModel::toggleLibraryViewMode,
                                                 onOpenSettings = onOpenSettingsCallback,
-                                                isActivePage = pagerState.currentPage == page
+                                                isActivePage = isActivePage
                                             )
                                         }
                                         EmptyLibraryState(
@@ -746,7 +939,7 @@ fun LibraryScreen(
                                                             isGrid = isGrid,
                                                             onToggleGrid = viewModel::toggleLibraryViewMode,
                                                             onOpenSettings = onOpenSettingsCallback,
-                                                            isActivePage = pagerState.currentPage == page
+                                                            isActivePage = isActivePage
                                                         )
                                                     }
                                                 }
@@ -801,7 +994,7 @@ fun LibraryScreen(
                                                             isGrid = isGrid,
                                                             onToggleGrid = viewModel::toggleLibraryViewMode,
                                                             onOpenSettings = onOpenSettingsCallback,
-                                                            isActivePage = pagerState.currentPage == page
+                                                            isActivePage = isActivePage
                                                         )
                                                     }
                                                 }
@@ -858,34 +1051,21 @@ fun LibraryScreen(
                                                 }
                                                 val subSelected = uiState.booksSubFilter == subFilter
                                                 val subShape = MaterialTheme.shapes.small
-                                                val colorSpec = FoliumMotion.colorSpec
-                                                val subBg by animateColorAsState(
-                                                    targetValue = if (subSelected) {
-                                                        MaterialTheme.colorScheme.secondaryContainer
-                                                    } else {
-                                                        MaterialTheme.colorScheme.surface
-                                                    },
-                                                    animationSpec = colorSpec,
-                                                    label = "subfilter_bg_${subFilter.name}"
-                                                )
-                                                val subFg by animateColorAsState(
-                                                    targetValue = if (subSelected) {
-                                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    },
-                                                    animationSpec = colorSpec,
-                                                    label = "subfilter_fg_${subFilter.name}"
-                                                )
-                                                val subBorder by animateColorAsState(
-                                                    targetValue = if (subSelected) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.outlineVariant
-                                                    },
-                                                    animationSpec = colorSpec,
-                                                    label = "subfilter_border_${subFilter.name}"
-                                                )
+                                                val subBg = if (subSelected) {
+                                                    MaterialTheme.colorScheme.secondaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.surface
+                                                }
+                                                val subFg = if (subSelected) {
+                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                                val subBorder = if (subSelected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.outlineVariant
+                                                }
                                                 Box(
                                                     modifier = Modifier
                                                         .minimumInteractiveComponentSize()
@@ -913,16 +1093,12 @@ fun LibraryScreen(
                                             isGrid = isGrid,
                                             onToggleGrid = viewModel::toggleLibraryViewMode,
                                             onOpenSettings = onOpenSettingsCallback,
-                                            isActivePage = pagerState.currentPage == page
+                                            isActivePage = isActivePage
                                         )
                                     }
 
-                                    Crossfade(
-                                        targetState = uiState.booksSubFilter,
-                                        animationSpec = tween(durationMillis = 180, easing = FoliumMotion.EditorialDecelEasing),
-                                        modifier = Modifier.fillMaxSize(),
-                                        label = "books_subfilter_content"
-                                    ) { subFilter ->
+                                    val subFilter = uiState.booksSubFilter
+                                    Box(modifier = Modifier.fillMaxSize()) {
                                         if (subFilter == BooksSubFilter.NOTES) {
                                             if (uiState.bookNotes.isEmpty()) {
                                                 EmptyNotesState(
@@ -1024,7 +1200,7 @@ fun LibraryScreen(
                                                 isGrid = isGrid,
                                                 onToggleGrid = viewModel::toggleLibraryViewMode,
                                                 onOpenSettings = onOpenSettingsCallback,
-                                                isActivePage = pagerState.currentPage == page
+                                                isActivePage = isActivePage
                                             )
                                         }
                                         EmptyLibraryState(
@@ -1065,7 +1241,7 @@ fun LibraryScreen(
                                                         isGrid = isGrid,
                                                         onToggleGrid = viewModel::toggleLibraryViewMode,
                                                         onOpenSettings = onOpenSettingsCallback,
-                                                        isActivePage = pagerState.currentPage == page
+                                                        isActivePage = isActivePage
                                                     )
                                                 }
                                             }
@@ -1184,6 +1360,20 @@ fun LibraryScreen(
                                 }
                             }
                         }
+                        }
+                        }
+                            // Single flat background veil for Notion-style paper dissolve (zero offscreen saveLayer).
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(2f)
+                                    .drawBehind {
+                                        val a = transitionScrimAlpha.value
+                                        if (a > 0.001f) {
+                                            drawRect(color = pageBgColor.copy(alpha = a))
+                                        }
+                                    }
+                            )
                         }
                         }
                     }
@@ -1359,7 +1549,7 @@ fun LibraryScreen(
 @Composable
 private fun SlidingFilterTabBar(
     labels: List<String>,
-    pagerState: androidx.compose.foundation.pager.PagerState,
+    indicatorPositionProvider: () -> Float,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1406,8 +1596,7 @@ private fun SlidingFilterTabBar(
                 val pillRadiusPx = pillHeightPx * 0.5f
                 val innerTrackWidthPx = (size.width - insetPx * 2f).coerceAtLeast(1f)
                 val pillWidthPx = innerTrackWidthPx / count
-                val rawOffset = pagerState.currentPage + pagerState.currentPageOffsetFraction
-                val clampedOffset = rawOffset.coerceIn(0f, maxPageIndex)
+                val clampedOffset = indicatorPositionProvider().coerceIn(0f, maxPageIndex)
                 val pillLeftPx = insetPx + clampedOffset * pillWidthPx
                 val pillTopPx = trackTopPx + insetPx
 
@@ -1445,8 +1634,7 @@ private fun SlidingFilterTabBar(
                         modifier = Modifier
                             .padding(horizontal = 10.dp)
                             .graphicsLayer {
-                                val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                                    .coerceIn(0f, maxPageIndex)
+                                val pos = indicatorPositionProvider().coerceIn(0f, maxPageIndex)
                                 alpha = kotlin.math.abs(pos - index).coerceIn(0f, 1f)
                             }
                     )
@@ -1461,8 +1649,7 @@ private fun SlidingFilterTabBar(
                             .padding(horizontal = 10.dp)
                             .clearAndSetSemantics {}
                             .graphicsLayer {
-                                val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                                    .coerceIn(0f, maxPageIndex)
+                                val pos = indicatorPositionProvider().coerceIn(0f, maxPageIndex)
                                 alpha = (1f - kotlin.math.abs(pos - index)).coerceIn(0f, 1f)
                             }
                     )
@@ -1612,77 +1799,6 @@ private fun InlineEmptySectionNote(text: String) {
     }
 }
 
-internal object CoverBitmapCache {
-    private class CachedCover(
-        val bitmap: Bitmap,
-        val imageBitmap: ImageBitmap
-    )
-
-    private val maxKb: Int = minOf(
-        (Runtime.getRuntime().maxMemory() / 1024L).toInt() / 8,
-        28 * 1024
-    ).coerceAtLeast(6 * 1024)
-
-    private val cache = object : android.util.LruCache<String, CachedCover>(maxKb) {
-        override fun sizeOf(key: String, value: CachedCover): Int =
-            (value.bitmap.byteCount / 1024).coerceAtLeast(1)
-    }
-
-    private val inFlightLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
-
-    private fun cacheKey(path: String, maxDimPx: Int): String = "$path|$maxDimPx"
-
-    fun get(path: String, maxDimPx: Int = 460): ImageBitmap? =
-        cache.get(cacheKey(path, maxDimPx))?.takeIf { !it.bitmap.isRecycled }?.imageBitmap
-
-    fun remove(path: String) {
-        val prefix = "$path|"
-        cache.snapshot().keys.filter { it == path || it.startsWith(prefix) }.forEach { cache.remove(it) }
-    }
-
-    fun decodeAndCache(path: String, maxDimPx: Int = 460): ImageBitmap? {
-        val key = cacheKey(path, maxDimPx)
-        cache.get(key)?.takeIf { !it.bitmap.isRecycled }?.let { return it.imageBitmap }
-        val lock = inFlightLocks.computeIfAbsent(key) { Any() }
-        return try {
-            synchronized(lock) {
-                cache.get(key)?.takeIf { !it.bitmap.isRecycled }?.let { return it.imageBitmap }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(path, bounds)
-                val w = bounds.outWidth
-                val h = bounds.outHeight
-                if (w <= 0 || h <= 0) return null
-                val targetMax = (maxDimPx * 1.35f).toInt().coerceAtLeast(1)
-                var sample = 1
-                while (maxOf(w, h) / sample > targetMax) {
-                    sample *= 2
-                }
-                val isOpaqueJpeg = bounds.outMimeType.equals("image/jpeg", ignoreCase = true)
-                val opts = BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                    inPreferredConfig = if (maxDimPx <= 850 && isOpaqueJpeg) {
-                        Bitmap.Config.RGB_565
-                    } else {
-                        Bitmap.Config.ARGB_8888
-                    }
-                }
-                val bmp = try {
-                    BitmapFactory.decodeFile(path, opts)
-                } catch (_: OutOfMemoryError) {
-                    cache.evictAll()
-                    opts.inSampleSize = sample * 2
-                    runCatching { BitmapFactory.decodeFile(path, opts) }.getOrNull()
-                } ?: return null
-                val entry = CachedCover(bitmap = bmp, imageBitmap = bmp.asImageBitmap())
-                cache.put(key, entry)
-                entry.imageBitmap
-            }
-        } finally {
-            inFlightLocks.remove(key, lock)
-        }
-    }
-}
-
 @Composable
 internal fun BookCoverThumbnail(
     coverPath: String?,
@@ -1691,23 +1807,22 @@ internal fun BookCoverThumbnail(
     modifier: Modifier = Modifier,
     maxDimPx: Int = 460
 ) {
-    val cached = remember(coverPath, maxDimPx) {
-        coverPath?.takeIf { it.isNotBlank() }?.let { CoverBitmapCache.get(it, maxDimPx) }
-    }
-    val coverImage by produceState<ImageBitmap?>(initialValue = cached, key1 = coverPath, key2 = maxDimPx) {
-        value = if (cached != null) {
-            cached
-        } else if (!coverPath.isNullOrBlank()) {
-            withContext(Dispatchers.IO) {
-                runCatching { CoverBitmapCache.decodeAndCache(coverPath, maxDimPx) }.getOrNull()
-            }
-        } else {
-            null
+    val context = LocalContext.current
+    val shape = MaterialTheme.shapes.small
+    var loadFailed by remember(coverPath) { mutableStateOf(false) }
+
+    val imageRequest = remember(context, coverPath, maxDimPx) {
+        coverPath?.takeIf { it.isNotBlank() }?.let { path ->
+            ImageRequest.Builder(context)
+                .data(File(path))
+                .size(maxDimPx, maxDimPx)
+                .precision(Precision.INEXACT)
+                .allowRgb565(true)
+                .memoryCacheKey("$path|$maxDimPx")
+                .diskCacheKey(path)
+                .build()
         }
     }
-
-    val filterQuality = if (maxDimPx > 560) FilterQuality.Medium else FilterQuality.Low
-    val shape = MaterialTheme.shapes.small
 
     Box(
         modifier = modifier
@@ -1715,13 +1830,12 @@ internal fun BookCoverThumbnail(
             .background(MaterialTheme.colorScheme.surface)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
     ) {
-        val img = coverImage
-        if (img != null) {
-            Image(
-                bitmap = img,
+        if (imageRequest != null && !loadFailed) {
+            AsyncImage(
+                model = imageRequest,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                filterQuality = filterQuality,
+                onError = { loadFailed = true },
                 modifier = Modifier.fillMaxSize()
             )
         } else {
@@ -1757,15 +1871,23 @@ internal fun NotePanelCaptureThumbnail(
     maxHeight: androidx.compose.ui.unit.Dp = 180.dp
 ) {
     val s = LocalFolioStrings.current
-    val cached = remember(imagePath) { CoverBitmapCache.get(imagePath, maxDimPx = 960) }
-    val captureImage by produceState<ImageBitmap?>(initialValue = cached, key1 = imagePath) {
-        value = cached ?: withContext(Dispatchers.IO) {
-            runCatching { CoverBitmapCache.decodeAndCache(imagePath, maxDimPx = 960) }.getOrNull()
-        }
+    val context = LocalContext.current
+    val shape = MaterialTheme.shapes.small
+    var loadFailed by remember(imagePath) { mutableStateOf(false) }
+
+    if (imagePath.isBlank() || loadFailed) return
+
+    val imageRequest = remember(context, imagePath) {
+        ImageRequest.Builder(context)
+            .data(File(imagePath))
+            .size(960, 960)
+            .precision(Precision.INEXACT)
+            .allowRgb565(true)
+            .memoryCacheKey(imagePath)
+            .diskCacheKey(imagePath)
+            .build()
     }
 
-    val img = captureImage ?: return
-    val shape = MaterialTheme.shapes.small
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -1775,11 +1897,11 @@ internal fun NotePanelCaptureThumbnail(
             .padding(6.dp),
         contentAlignment = Alignment.Center
     ) {
-        Image(
-            bitmap = img,
+        AsyncImage(
+            model = imageRequest,
             contentDescription = s.favoriteCropContentDesc,
             contentScale = ContentScale.Fit,
-            filterQuality = FilterQuality.Medium,
+            onError = { loadFailed = true },
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 64.dp, max = maxHeight)

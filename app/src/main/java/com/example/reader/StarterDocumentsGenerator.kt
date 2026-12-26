@@ -69,6 +69,7 @@ object StarterDocumentsGenerator {
             <p>Ejemplo en español: Leer sin prisas convierte fragmentos dispersos en comprensión duradera, incluso cuando un modismo desconocido te hace detenerte a mitad de frase.</p>
             <p>Exemple en français : La sérénité d'une page sobre et bien composée invite l'esprit à s'attarder sur chaque nuance entre les lignes.</p>
             <blockquote>Leseprobe auf Deutsch: Ruhiges Lesen auf mattem Papier schont die Augen und bewahrt die Konzentration über lange Kapitel hinweg.</blockquote>
+            <p>Save translations on the sentence: when DeepL or Google Translate opens, copy the translation and return to Folium. A quick banner will offer to save it on your highlighted sentence so you can tap that highlight later and read the translation instantly without opening the translator again.</p>
             <p>If you prefer opening one translator directly without asking each time, set your default choice in Settings → Translator on selection.</p>
             """.trimIndent()
         } else {
@@ -78,6 +79,7 @@ object StarterDocumentsGenerator {
             <p>Example in English: Reading with unhurried attention turns scattered fragments into lasting insight, even when an unfamiliar idiom makes you pause mid-sentence.</p>
             <p>Second practice sentence: Serendipity often arrives when you slow down enough to notice quiet details tucked between the margins of a well-worn page.</p>
             <blockquote>Exemple en français : Prendre le temps de comprendre une phrase entière préserve toujours sa nuance et son rythme d'origine.</blockquote>
+            <p>Guarda la traducción en la frase: al abrir DeepL o Google Traductor, copia la traducción y vuelve a Folium. Aparecerá un aviso rápido para guardarla sobre la oración remarcada; después, al tocar esa zona volverás a ver la traducción al instante sin abrir el traductor otra vez.</p>
             <p>Si prefieres abrir siempre tu traductor favorito sin preguntar cada vez, configúralo en Ajustes → Traductor al seleccionar.</p>
             """.trimIndent()
         }
@@ -85,7 +87,7 @@ object StarterDocumentsGenerator {
         val ch3Body = if (isEn) {
             """
             <h1>$ch3Title</h1>
-            <p>Select any passage in this chapter and tap Annotate. Choose from four matte highlight tones — Graphite, Sand, Sage, or Clay — and write your own reflection.</p>
+            <p>Select any passage in this chapter and tap Highlight or Annotate. Choose from six matte highlight tones — Graphite, Sand, Sage, Clay, Sky, or Lavender — or pick any custom color, and optionally write your own note or translation.</p>
             <p>In the main library, tap the Notes filter to browse every saved quote in a clean vertical feed with the book title underneath. Tapping any note takes you straight to that exact page or chapter.</p>
             <blockquote>Comfortable reading at any hour: switch between White, Black, and AMOLED reading themes from the top bar or Reading settings.</blockquote>
             <p>Open Reading settings at the top right to resize text (A- / A+), tune line spacing, pick your default translator, add the book to favorites, and adjust reading gestures at the bottom.</p>
@@ -93,7 +95,7 @@ object StarterDocumentsGenerator {
         } else {
             """
             <h1>$ch3Title</h1>
-            <p>Selecciona cualquier fragmento de este capítulo y pulsa Anotar. Puedes elegir entre cuatro tonos de subrayado mate — Grafito, Arena, Salvia o Arcilla — y añadir tu propia reflexión.</p>
+            <p>Selecciona cualquier fragmento de este capítulo y pulsa Remarcar o Anotar. Elige entre seis tonos de subrayado mate — Grafito, Arena, Salvia, Arcilla, Cielo o Lavanda — o escoge cualquier color personalizado, y añade opcionalmente tu nota o traducción.</p>
             <p>En la biblioteca principal, abre la pestaña Notas para ver todas tus citas en vertical junto al título del libro debajo; al tocar una nota irás directo a esa página o capítulo exacto.</p>
             <blockquote>Lectura cómoda a cualquier hora: alterna entre los temas de lectura Blanco, Negro y AMOLED desde el icono superior o desde los ajustes de lectura.</blockquote>
             <p>Abre los ajustes de lectura arriba a la derecha para ajustar el tamaño de letra (A- / A+), el interlineado, tu traductor predeterminado, añadir el libro a favoritos y configurar los gestos al final.</p>

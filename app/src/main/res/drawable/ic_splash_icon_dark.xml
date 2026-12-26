@@ -1,17 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Explicit 288dp splash canvas anchor so Android 12+ does not zoom the sprout -->
-    <item
-        android:width="288dp"
-        android:height="288dp"
-        android:gravity="center">
-        <shape android:shape="rectangle">
-            <solid android:color="@android:color/transparent" />
-        </shape>
-    </item>
-    <item
-        android:width="110dp"
-        android:height="110dp"
-        android:drawable="@drawable/folio_sprout_dark"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288"
+    android:alpha="0.28">
+    <!-- Set 53 translucent opening leaf dark (132dp centered in 288dp splash) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFEAE7E0"
+        android:strokeWidth="8.184"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 105.060,193.500 C 109.944,167.760 132.120,142.416 158.256,124.860" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFEAE7E0"
+        android:strokeWidth="8.184"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 113.376,170.400 C 109.680,136.080 129.480,97.140 172.776,95.424 C 179.904,95.160 182.808,98.064 183.336,105.192 C 185.184,128.424 180.432,150.336 166.968,165.384 C 154.824,178.848 139.776,178.320 129.744,173.040" />
+</vector>

@@ -14,20 +14,24 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -77,12 +81,13 @@ class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val effectiveIsDark = prefs.resolvedIsDark(systemDark)
 
-            // Fixed Botanical Bloom cold-launch animation
+            // Fixed Set 53 monoline leaf cold-launch animation
             val incomingUri = pendingExternalUri
             var hasPlayedColdLaunch by rememberSaveable { mutableStateOf(false) }
             var showLaunchOverlay by remember {
                 mutableStateOf(incomingUri == null && !hasPlayedColdLaunch)
             }
+            var launchExitProgress by remember { mutableFloatStateOf(if (showLaunchOverlay) 0f else 1f) }
 
             val launchIsDark = if (loadedPrefs != null) effectiveIsDark else systemDark
             val effectiveDarkBars = if (showLaunchOverlay) launchIsDark else effectiveIsDark
@@ -151,6 +156,7 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(incomingUri) {
                             if (incomingUri != null) {
                                 showLaunchOverlay = false
+                                launchExitProgress = 1f
                                 libraryViewModel.onLaunchAnimationComplete()
                                 libraryViewModel.prepareExternalPreview(incomingUri) { token ->
                                     pendingExternalUri = null
@@ -161,9 +167,42 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
+                        val revealBlurDp = if (showLaunchOverlay) {
+                            (14f * (1f - launchExitProgress)).dp
+                        } else {
+                            0.dp
+                        }
+                        val revealScale = if (showLaunchOverlay) {
+                            0.986f + 0.014f * launchExitProgress
+                        } else {
+                            1f
+                        }
+
                         NavHost(
                             navController = navController,
                             startDestination = "library",
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (revealBlurDp > 0.25.dp) {
+                                        Modifier.blur(
+                                            radius = revealBlurDp,
+                                            edgeTreatment = BlurredEdgeTreatment.Rectangle
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .then(
+                                    if (showLaunchOverlay) {
+                                        Modifier.graphicsLayer {
+                                            scaleX = revealScale
+                                            scaleY = revealScale
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                             enterTransition = { FoliumMotion.screenEnter },
                             exitTransition = { FoliumMotion.screenExit },
                             popEnterTransition = { FoliumMotion.screenPopEnter },
@@ -233,19 +272,17 @@ class MainActivity : ComponentActivity() {
                                 }
                         )
 
-                        // Hold exact splash/adaptive icon color during DataStore load before Botanical Bloom runs
-                        val splashBackdrop = if (launchIsDark) MatteObsidian else MattePaper
-                        if (showLaunchOverlay && loadedPrefs == null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(splashBackdrop)
-                            )
-                        } else if (showLaunchOverlay) {
+                        // Keep exact 1:1 splash icon mounted immediately on cold launch, then play Set 53 animation
+                        if (showLaunchOverlay) {
                             LaunchAnimationOverlay(
                                 visible = true,
+                                isReady = loadedPrefs != null,
                                 isDarkMode = launchIsDark,
+                                onExitProgress = { progress ->
+                                    launchExitProgress = progress
+                                },
                                 onFinished = {
+                                    launchExitProgress = 1f
                                     showLaunchOverlay = false
                                     libraryViewModel.onLaunchAnimationComplete()
                                 }

@@ -29,7 +29,12 @@ import com.example.reader.MangaSeriesTarget
 import com.example.reader.PdfEngine
 import com.example.reader.SelectionGranularity
 import com.example.reader.TextSelectionHelper
+import android.os.SystemClock
+import android.util.LruCache
+import com.example.util.FoliumPerfMonitor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -71,6 +76,7 @@ data class ReaderUiState(
     val editingAnnotation: AnnotationEntity? = null,
     val showAnnotationEditor: Boolean = false,
     val draftAnnotationText: String = "",
+    val draftAnnotationNote: String = "",
     val statusMessage: String? = null,
     // External unimported preview state
     val isExternalUnsaved: Boolean = false,
@@ -97,9 +103,24 @@ class ReaderViewModel(
 
     private var documentLoaded = false
     private var activeExternalDoc: ExternalPreviewDoc? = null
+    private var activeDocumentFile: File? = null
+    private var activeDocumentFormat: DocumentFormat? = null
     private var externalWasPromoted = false
     private var pageRenderJob: Job? = null
-    private val pdfTextCache = mutableMapOf<Int, List<String>>()
+    private var pdfTextJob: Job? = null
+    private var pdfPrefetchJob: Job? = null
+    private val pdfTextCache = LruCache<Int, List<String>>(64)
+    private var pdfViewportWidthPx: Int = PdfEngine.DEFAULT_TARGET_WIDTH_PX
+    private var pdfIsZoomed: Boolean = false
+
+    private fun currentPdfRenderWidthPx(): Int =
+        PdfEngine.normalizeTargetWidthPx(
+            rawWidthPx = if (pdfIsZoomed) (pdfViewportWidthPx * 1.6f).toInt() else pdfViewportWidthPx,
+            isZoomed = pdfIsZoomed
+        )
+
+    private fun basePdfRenderWidthPx(): Int =
+        PdfEngine.normalizeTargetWidthPx(rawWidthPx = pdfViewportWidthPx, isZoomed = false)
 
     private val isExternalPreview: Boolean
         get() = !externalToken.isNullOrBlank() && bookId < 0L
@@ -207,9 +228,10 @@ class ReaderViewModel(
                         }
                 }
                 DocumentFormat.PDF -> {
-                    runCatching { PdfEngine.extractMetadata(getApplication(), file) }
-                        .onSuccess { meta ->
-                            val total = meta.pageCount.coerceAtLeast(1)
+                    activeDocumentFile = file
+                    activeDocumentFormat = DocumentFormat.PDF
+                    runCatching { PdfEngine.getPageCount(file) }
+                        .onSuccess { total ->
                             val target = if (initialUnit >= 0) initialUnit else book.currentUnit
                             val safePage = target.coerceIn(0, total - 1)
                             if (!isTemporary && total != book.totalUnits) {
@@ -221,9 +243,11 @@ class ReaderViewModel(
                                 totalUnits = total,
                                 errorMessage = null
                             )
+                            PdfEngine.notifyUserPageTurn(safePage)
                             loadPdfPage(file, safePage)
                             if (!isTemporary) {
                                 repository.updateBookProgress(book.id, safePage)
+                                repository.schedulePdfTextIndexing(book.id, file, expectedPageCount = total)
                             }
                         }
                         .onFailure { err ->
@@ -234,6 +258,8 @@ class ReaderViewModel(
                         }
                 }
                 DocumentFormat.CBZ -> {
+                    activeDocumentFile = file
+                    activeDocumentFormat = DocumentFormat.CBZ
                     runCatching { CbzEngine.extractMetadata(file) }
                         .onSuccess { meta ->
                             val total = meta.pageCount.coerceAtLeast(1)
@@ -264,22 +290,175 @@ class ReaderViewModel(
         }
     }
 
-    private fun loadPdfPage(file: File, pageIndex: Int) {
+    fun updatePdfViewportWidth(widthPx: Int) {
+        if (widthPx <= 0) return
+        val previousNormalBucket = basePdfRenderWidthPx()
+        pdfViewportWidthPx = widthPx
+        val newNormalBucket = basePdfRenderWidthPx()
+        if (newNormalBucket == previousNormalBucket) return
+        val file = activeDocumentFile ?: return
+        if (activeDocumentFormat != DocumentFormat.PDF || pdfIsZoomed) return
+        val pageIndex = _state.value.currentUnit
+        val cached = PdfEngine.getCachedPage(file, pageIndex, newNormalBucket)
+        if (cached != null) {
+            _state.value = _state.value.copy(pdfBitmap = cached)
+            schedulePdfPrefetch(file, pageIndex, _state.value.totalUnits)
+            return
+        }
+        // Only refresh silently once a PDF is actively displayed to avoid duplicate startup renders.
+        if (_state.value.pdfBitmap != null && !_state.value.isPdfPageLoading) {
+            refreshPdfBitmapSilently(file, pageIndex, newNormalBucket, zoomed = false)
+        }
+    }
+
+    fun updatePdfZoomScale(scale: Float) {
+        if (activeDocumentFormat != DocumentFormat.PDF) return
+        val shouldZoom = scale >= 1.45f
+        if (shouldZoom == pdfIsZoomed) return
+        pdfIsZoomed = shouldZoom
+        val file = activeDocumentFile ?: return
+        val pageIndex = _state.value.currentUnit
+        val targetWidth = currentPdfRenderWidthPx()
+        val cached = PdfEngine.getCachedPage(file, pageIndex, targetWidth)
+        if (cached != null) {
+            _state.value = _state.value.copy(pdfBitmap = cached)
+            return
+        }
+        if (shouldZoom && _state.value.pdfBitmap != null) {
+            refreshPdfBitmapSilently(file, pageIndex, targetWidth, zoomed = true)
+        }
+    }
+
+    private fun refreshPdfBitmapSilently(file: File, pageIndex: Int, targetWidthPx: Int, zoomed: Boolean) {
         pageRenderJob?.cancel()
         pageRenderJob = viewModelScope.launch {
-            _state.value = _state.value.copy(isPdfPageLoading = true, activeSelection = null)
-            val bitmap = PdfEngine.renderPageBitmap(file, pageIndex)
-            val cachedText = pdfTextCache[pageIndex] ?: PdfEngine.extractPageText(
-                getApplication(),
-                file,
-                pageIndex
-            ).also { pdfTextCache[pageIndex] = it }
-
-            _state.value = _state.value.copy(
-                pdfBitmap = bitmap,
-                pdfPageParagraphs = cachedText,
-                isPdfPageLoading = false
+            val bitmap = PdfEngine.renderPageBitmap(
+                file = file,
+                pageIndex = pageIndex,
+                targetWidthPx = targetWidthPx,
+                isZoomed = zoomed
             )
+            if (_state.value.currentUnit != pageIndex || bitmap == null) return@launch
+            _state.value = _state.value.copy(pdfBitmap = bitmap)
+            if (!zoomed) {
+                schedulePdfPrefetch(file, pageIndex, _state.value.totalUnits)
+            }
+        }
+    }
+
+    private fun loadPdfPage(file: File, pageIndex: Int) {
+        pageRenderJob?.cancel()
+        pdfTextJob?.cancel()
+        val total = _state.value.totalUnits
+        val targetWidth = currentPdfRenderWidthPx()
+        val cachedText = pdfTextCache.get(pageIndex)
+        val cachedBitmap = PdfEngine.getCachedPage(file, pageIndex, targetWidth)
+
+        if (cachedBitmap != null) {
+            _state.value = _state.value.copy(
+                pdfBitmap = cachedBitmap,
+                pdfPageParagraphs = cachedText ?: emptyList(),
+                isPdfPageLoading = false,
+                activeSelection = null
+            )
+            FoliumPerfMonitor.logPdfPageTurn(pageIndex, total, durationMs = 0L, cacheHit = true)
+            schedulePdfPrefetch(file, pageIndex, total)
+            if (cachedText == null) {
+                loadPdfPageTextAsync(
+                    file = file,
+                    pageIndex = pageIndex,
+                    allowPdfBoxFallback = _state.value.pdfViewMode == PdfViewMode.TEXT
+                )
+            }
+            return
+        }
+
+        // Uncached page: render bitmap immediately via PdfRenderer — NEVER block on PDFBox!
+        val startMs = SystemClock.elapsedRealtime()
+        _state.value = _state.value.copy(
+            isPdfPageLoading = true,
+            pdfPageParagraphs = cachedText ?: emptyList(),
+            activeSelection = null
+        )
+        pageRenderJob = viewModelScope.launch {
+            val bitmap = PdfEngine.renderPageBitmap(
+                file = file,
+                pageIndex = pageIndex,
+                targetWidthPx = targetWidth,
+                isZoomed = pdfIsZoomed
+            )
+            if (_state.value.currentUnit != pageIndex) return@launch
+            val durationMs = SystemClock.elapsedRealtime() - startMs
+            FoliumPerfMonitor.logPdfPageTurn(pageIndex, total, durationMs = durationMs, cacheHit = false)
+            _state.value = _state.value.copy(
+                pdfBitmap = bitmap ?: _state.value.pdfBitmap,
+                isPdfPageLoading = false,
+                statusMessage = if (bitmap == null) "No se pudo renderizar la página ${pageIndex + 1}." else _state.value.statusMessage
+            )
+            schedulePdfPrefetch(file, pageIndex, total)
+        }
+
+        if (cachedText == null) {
+            loadPdfPageTextAsync(
+                file = file,
+                pageIndex = pageIndex,
+                allowPdfBoxFallback = _state.value.pdfViewMode == PdfViewMode.TEXT
+            )
+        }
+    }
+
+    private fun loadPdfPageTextAsync(
+        file: File,
+        pageIndex: Int,
+        allowPdfBoxFallback: Boolean
+    ) {
+        pdfTextJob?.cancel()
+        val currentBookId = _state.value.book?.id ?: -1L
+        pdfTextJob = viewModelScope.launch(Dispatchers.IO) {
+            pdfTextCache.get(pageIndex)?.let { mem ->
+                if (_state.value.currentUnit == pageIndex) {
+                    _state.value = _state.value.copy(pdfPageParagraphs = mem)
+                }
+                return@launch
+            }
+            if (currentBookId > 0L) {
+                repository.getPdfPageText(currentBookId, pageIndex)?.let { roomText ->
+                    pdfTextCache.put(pageIndex, roomText)
+                    if (_state.value.currentUnit == pageIndex) {
+                        _state.value = _state.value.copy(pdfPageParagraphs = roomText)
+                    }
+                    return@launch
+                }
+            }
+            if (!allowPdfBoxFallback) return@launch
+
+            val extracted = PdfEngine.extractPageText(getApplication(), file, pageIndex)
+            pdfTextCache.put(pageIndex, extracted)
+            if (currentBookId > 0L) {
+                repository.savePdfPageTexts(currentBookId, mapOf(pageIndex to extracted))
+            }
+            if (_state.value.currentUnit == pageIndex) {
+                _state.value = _state.value.copy(pdfPageParagraphs = extracted)
+            }
+        }
+    }
+
+    private fun schedulePdfPrefetch(file: File, currentPage: Int, totalPages: Int) {
+        pdfPrefetchJob?.cancel()
+        val prefetchWidth = basePdfRenderWidthPx()
+        pdfPrefetchJob = viewModelScope.launch(Dispatchers.IO) {
+            // Brief debounce avoids wasting native PdfRenderer work while flipping rapidly.
+            delay(25L)
+            val targets = listOf(currentPage + 1, currentPage + 2, currentPage - 1)
+                .filter { it in 0 until totalPages }
+            for (target in targets) {
+                PdfEngine.preloadPage(
+                    file = file,
+                    pageIndex = target,
+                    targetWidthPx = prefetchWidth,
+                    priorityForPage = currentPage
+                )
+            }
         }
     }
 
@@ -335,7 +514,11 @@ class ReaderViewModel(
             }
         }
         when (book.documentFormat) {
-            DocumentFormat.PDF -> loadPdfPage(File(book.localPath), clamped)
+            DocumentFormat.PDF -> {
+                pdfIsZoomed = false
+                PdfEngine.notifyUserPageTurn(clamped)
+                loadPdfPage(File(book.localPath), clamped)
+            }
             DocumentFormat.CBZ -> loadCbzPage(File(book.localPath), clamped)
             DocumentFormat.EPUB -> Unit
         }
@@ -347,11 +530,19 @@ class ReaderViewModel(
 
     fun togglePdfViewMode() {
         val next = if (_state.value.pdfViewMode == PdfViewMode.PAGE) PdfViewMode.TEXT else PdfViewMode.PAGE
-        _state.value = _state.value.copy(pdfViewMode = next, activeSelection = null)
+        setPdfViewMode(next)
     }
 
     fun setPdfViewMode(mode: PdfViewMode) {
         _state.value = _state.value.copy(pdfViewMode = mode, activeSelection = null)
+        if (mode == PdfViewMode.TEXT && _state.value.pdfPageParagraphs.isEmpty()) {
+            val file = activeDocumentFile ?: return
+            loadPdfPageTextAsync(
+                file = file,
+                pageIndex = _state.value.currentUnit,
+                allowPdfBoxFallback = true
+            )
+        }
     }
 
     fun selectAtOffset(
@@ -470,6 +661,7 @@ class ReaderViewModel(
         _state.value = _state.value.copy(
             editingAnnotation = null,
             draftAnnotationText = selected,
+            draftAnnotationNote = "",
             showAnnotationEditor = true
         )
     }
@@ -478,6 +670,16 @@ class ReaderViewModel(
         _state.value = _state.value.copy(
             editingAnnotation = null,
             draftAnnotationText = text.trim(),
+            draftAnnotationNote = "",
+            showAnnotationEditor = true
+        )
+    }
+
+    fun openAnnotationEditorWithQuoteAndNote(quote: String, note: String) {
+        _state.value = _state.value.copy(
+            editingAnnotation = null,
+            draftAnnotationText = quote.trim(),
+            draftAnnotationNote = note.trim(),
             showAnnotationEditor = true
         )
     }
@@ -487,6 +689,7 @@ class ReaderViewModel(
         _state.value = _state.value.copy(
             editingAnnotation = null,
             draftAnnotationText = "Nota de $unitLabel",
+            draftAnnotationNote = "",
             showAnnotationEditor = true
         )
     }
@@ -495,6 +698,7 @@ class ReaderViewModel(
         _state.value = _state.value.copy(
             editingAnnotation = annotation,
             draftAnnotationText = annotation.selectedText,
+            draftAnnotationNote = annotation.note,
             showAnnotationEditor = true
         )
     }
@@ -502,7 +706,8 @@ class ReaderViewModel(
     fun closeAnnotationEditor() {
         _state.value = _state.value.copy(
             showAnnotationEditor = false,
-            editingAnnotation = null
+            editingAnnotation = null,
+            draftAnnotationNote = ""
         )
     }
 
@@ -535,6 +740,55 @@ class ReaderViewModel(
                 editingAnnotation = null,
                 activeSelection = null,
                 statusMessage = "Anotación guardada"
+            )
+        }
+    }
+
+    fun quickHighlightSelection(toneId: String, statusMessage: String) {
+        val current = _state.value
+        val book = current.book ?: return
+        val selected = current.activeSelection?.selectedText.orEmpty().trim()
+        if (selected.isEmpty() || current.isExternalUnsaved || book.id < 0L) return
+        viewModelScope.launch {
+            repository.addAnnotation(
+                bookId = book.id,
+                unitIndex = current.currentUnit,
+                unitLabel = currentUnitLabel(),
+                selectedText = selected,
+                note = "",
+                toneId = toneId
+            )
+            _state.value = _state.value.copy(
+                activeSelection = null,
+                statusMessage = statusMessage
+            )
+        }
+    }
+
+    fun saveQuickTranslation(
+        selectedText: String,
+        translation: String,
+        toneId: String,
+        statusMessage: String
+    ) {
+        val current = _state.value
+        val book = current.book ?: return
+        val quote = selectedText.trim()
+        val note = translation.trim()
+        if (quote.isEmpty() || note.isEmpty() || current.isExternalUnsaved || book.id < 0L) return
+        viewModelScope.launch {
+            repository.addAnnotation(
+                bookId = book.id,
+                unitIndex = current.currentUnit,
+                unitLabel = currentUnitLabel(),
+                selectedText = quote,
+                note = note,
+                toneId = toneId,
+                kind = AnnotationKind.NOTE
+            )
+            _state.value = _state.value.copy(
+                activeSelection = null,
+                statusMessage = statusMessage
             )
         }
     }
@@ -691,6 +945,15 @@ class ReaderViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        pageRenderJob?.cancel()
+        pdfTextJob?.cancel()
+        pdfPrefetchJob?.cancel()
+        cbzPrefetchJob?.cancel()
+        if (activeDocumentFormat == DocumentFormat.PDF) {
+            PdfEngine.releaseActivePdf(activeDocumentFile)
+        } else if (activeDocumentFormat == DocumentFormat.CBZ) {
+            CbzEngine.releaseActiveZip()
+        }
         if (isExternalPreview && !externalWasPromoted) {
             externalToken?.let { ExternalDocumentBridge.remove(it) }
             activeExternalDoc?.tempFile?.let { file ->
@@ -784,6 +1047,12 @@ class ReaderViewModel(
     fun markSelectionAdjustGuideSeen() {
         viewModelScope.launch {
             preferencesRepository.markSelectionAdjustGuideSeen()
+        }
+    }
+
+    fun markTranslateSaveTipSeen() {
+        viewModelScope.launch {
+            preferencesRepository.markTranslateSaveTipSeen()
         }
     }
 

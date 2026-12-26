@@ -10,6 +10,7 @@ import com.example.data.model.AnnotationEntity
 import com.example.data.model.AnnotationWithBook
 import com.example.data.model.BookEntity
 import com.example.data.model.BookWithAnnotationCount
+import com.example.data.model.PdfPageTextEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -110,4 +111,16 @@ interface FolioDao {
 
     @Query("DELETE FROM annotations WHERE id = :annotationId")
     suspend fun deleteAnnotationById(annotationId: Long)
+
+    @Query("SELECT textJson FROM pdf_page_texts WHERE bookId = :bookId AND pageIndex = :pageIndex LIMIT 1")
+    suspend fun getPdfPageText(bookId: Long, pageIndex: Int): String?
+
+    @Query("SELECT COUNT(*) FROM pdf_page_texts WHERE bookId = :bookId")
+    suspend fun getPdfIndexedPageCount(bookId: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPdfPageText(entity: PdfPageTextEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPdfPageTexts(entities: List<PdfPageTextEntity>)
 }

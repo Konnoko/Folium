@@ -381,6 +381,22 @@ object FoliumIcons {
         }
     }
 
+    val Highlighter: ImageVector by lazy {
+        strokeIcon("Highlighter", strokeWidth = 1.9f) {
+            moveTo(14.8f, 3.5f)
+            lineTo(20.5f, 9.2f)
+            lineTo(11.3f, 18.4f)
+            lineTo(5.6f, 12.7f)
+            close()
+            moveTo(6.4f, 13.5f)
+            lineTo(4.0f, 17.2f)
+            lineTo(6.8f, 20.0f)
+            lineTo(10.5f, 17.6f)
+            moveTo(3.5f, 20.5f)
+            horizontalLineTo(12.5f)
+        }
+    }
+
     val PhotoLibrary: ImageVector by lazy {
         strokeIcon("PhotoLibrary", strokeWidth = 1.9f) {
             moveTo(4f, 5f); horizontalLineTo(20f)

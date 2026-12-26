@@ -91,10 +91,80 @@ enum class HighlightTone(
         lightTint = Color(0x4AB37062),
         darkTint = Color(0x44B37062),
         swatch = Color(0xFFA05F52)
+    ),
+    SKY(
+        id = "sky",
+        label = "Cielo",
+        lightTint = Color(0x4A5A87A8),
+        darkTint = Color(0x446FA0C4),
+        swatch = Color(0xFF5A87A8)
+    ),
+    LAVENDER(
+        id = "lavender",
+        label = "Lavanda",
+        lightTint = Color(0x4A8771A6),
+        darkTint = Color(0x449E88BF),
+        swatch = Color(0xFF8771A6)
     );
 
+    fun toResolved(): ResolvedHighlightTone = ResolvedHighlightTone(
+        id = id,
+        label = label,
+        lightTint = lightTint,
+        darkTint = darkTint,
+        swatch = swatch,
+        isCustom = false
+    )
+
     companion object {
+        const val CUSTOM_PREFIX = "custom:"
+
         fun fromId(id: String): HighlightTone =
             entries.firstOrNull { it.id == id } ?: SAND
+
+        fun isCustomId(id: String): Boolean = id.startsWith(CUSTOM_PREFIX)
+
+        fun customIdFor(color: Color): String {
+            val r = (color.red.coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255)
+            val g = (color.green.coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255)
+            val b = (color.blue.coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255)
+            return "$CUSTOM_PREFIX#${String.format(java.util.Locale.US, "%02X%02X%02X", r, g, b)}"
+        }
+
+        fun parseCustomColor(id: String): Color? {
+            if (!id.startsWith(CUSTOM_PREFIX)) return null
+            val hex = id.removePrefix(CUSTOM_PREFIX).trim()
+            if (!Regex("^#[0-9A-Fa-f]{6}$").matches(hex)) return null
+            return runCatching {
+                Color(android.graphics.Color.parseColor(hex))
+            }.getOrNull()
+        }
+
+        fun resolve(id: String): ResolvedHighlightTone {
+            entries.firstOrNull { it.id == id }?.let { return it.toResolved() }
+            val customColor = parseCustomColor(id)
+            if (customColor != null) {
+                val hex = id.removePrefix(CUSTOM_PREFIX).uppercase(java.util.Locale.US)
+                return ResolvedHighlightTone(
+                    id = "$CUSTOM_PREFIX$hex",
+                    label = hex,
+                    lightTint = customColor.copy(alpha = 0.36f),
+                    darkTint = customColor.copy(alpha = 0.32f),
+                    swatch = customColor,
+                    isCustom = true
+                )
+            }
+            return SAND.toResolved()
+        }
     }
 }
+
+data class ResolvedHighlightTone(
+    val id: String,
+    val label: String,
+    val lightTint: Color,
+    val darkTint: Color,
+    val swatch: Color,
+    val isCustom: Boolean = false
+)
+

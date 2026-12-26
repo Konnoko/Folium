@@ -1,17 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Explicit 108dp adaptive foreground canvas so the 66dp sprout stays compact in drawer/home screen -->
-    <item
-        android:width="108dp"
-        android:height="108dp"
-        android:gravity="center">
-        <shape android:shape="rectangle">
-            <solid android:color="@android:color/transparent" />
-        </shape>
-    </item>
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/folio_sprout_fg"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Set 53 monoline leaf adaptive foreground (48dp box inside 108dp canvas) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF141414"
+        android:strokeWidth="2.976"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 39.840,72.000 C 41.616,62.640 49.680,53.424 59.184,47.040" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF141414"
+        android:strokeWidth="2.976"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 42.864,63.600 C 41.520,51.120 48.720,36.960 64.464,36.336 C 67.056,36.240 68.112,37.296 68.304,39.888 C 68.976,48.336 67.248,56.304 62.352,61.776 C 57.936,66.672 52.464,66.480 48.816,64.560" />
+</vector>

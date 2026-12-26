@@ -1,5 +1,10 @@
 package com.example.ui.reader
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
@@ -65,6 +70,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -75,10 +81,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -134,6 +142,7 @@ fun SelectableReaderParagraph(
     onTapWord: (Int) -> Unit,
     onDoubleTapSentence: (Int) -> Unit,
     onUpdateRange: (IntRange) -> Unit,
+    onTapAnnotation: ((AnnotationEntity) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var layoutResult by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
@@ -152,6 +161,8 @@ fun SelectableReaderParagraph(
     val currentSelection by rememberUpdatedState(activeSelection)
     val currentLayout by rememberUpdatedState(layoutResult)
     val currentOnUpdateRange by rememberUpdatedState(onUpdateRange)
+    val currentAnnotations by rememberUpdatedState(annotationsInUnit)
+    val currentOnTapAnnotation by rememberUpdatedState(onTapAnnotation)
 
     val annotatedText = remember(text, annotationsInUnit, blockSelection, isDarkMode, selectionBg, selectionFg) {
         buildAnnotatedString {
@@ -161,7 +172,7 @@ fun SelectableReaderParagraph(
                 if (snippet.length >= 2) {
                     val idx = text.indexOf(snippet, ignoreCase = false)
                     if (idx >= 0) {
-                        val tone = HighlightTone.fromId(annotation.toneId)
+                        val tone = HighlightTone.resolve(annotation.toneId)
                         addStyle(
                             style = SpanStyle(
                                 background = if (isDarkMode) tone.darkTint else tone.lightTint,
@@ -231,7 +242,23 @@ fun SelectableReaderParagraph(
                             onTap = { pos ->
                                 currentLayout?.let { layout ->
                                     val offset = layout.getOffsetForPosition(pos)
-                                    onTapWord(offset)
+                                    val matched = if (currentOnTapAnnotation != null) {
+                                        currentAnnotations
+                                            .filter { it.note.isNotBlank() && it.selectedText.length >= 2 }
+                                            .mapNotNull { ann ->
+                                                val idx = text.indexOf(ann.selectedText, ignoreCase = false)
+                                                if (idx >= 0 && offset in idx until (idx + ann.selectedText.length)) {
+                                                    ann to ann.selectedText.length
+                                                } else null
+                                            }
+                                            .minByOrNull { it.second }
+                                            ?.first
+                                    } else null
+                                    if (matched != null) {
+                                        currentOnTapAnnotation?.invoke(matched)
+                                    } else {
+                                        onTapWord(offset)
+                                    }
                                 }
                             },
                             onDoubleTap = { pos ->
@@ -455,12 +482,16 @@ fun SelectionActionDock(
     onShrinkRight: () -> Unit,
     onExpandRight: () -> Unit,
     onTranslate: (TranslatorTarget) -> Unit,
+    onHighlight: (String) -> Unit,
     onAnnotate: () -> Unit,
     onCopy: () -> Unit,
     onDismiss: () -> Unit,
+    onPasteTranslation: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val s = LocalFolioStrings.current
+    var showHighlightPalette by remember(selection.selectedText) { mutableStateOf(false) }
+    var showCustomColorPicker by remember { mutableStateOf(false) }
     val canExpandLeft = remember(selection.fullBlockText, selection.range) {
         TextSelectionHelper.canExpandLeft(selection.fullBlockText, selection.range)
     }
@@ -632,7 +663,35 @@ fun SelectionActionDock(
                 }
             }
 
-            // Translator + Annotate + Copy actions
+            // Inline highlight color picker (6 default matte colors + 1 custom color button)
+            AnimatedVisibility(
+                visible = showHighlightPalette,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("highlight_palette_bar"),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    HighlightColorSwatchRow(
+                        selectedToneId = "",
+                        onSelectTone = { toneId ->
+                            showHighlightPalette = false
+                            onHighlight(toneId)
+                        },
+                        onOpenCustomPicker = { showCustomColorPicker = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            // Translator + Highlight + Annotate + Copy actions
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -685,6 +744,22 @@ fun SelectionActionDock(
                     }
                 }
 
+                if (onPasteTranslation != null) {
+                    DockPrimaryButton(
+                        label = s.pasteTranslationAction,
+                        icon = FoliumIcons.ContentCopy,
+                        onClick = onPasteTranslation,
+                        modifier = Modifier.testTag("paste_translation_button")
+                    )
+                }
+
+                DockSecondaryButton(
+                    label = s.highlight,
+                    icon = FoliumIcons.Highlighter,
+                    onClick = { showHighlightPalette = !showHighlightPalette },
+                    modifier = Modifier.testTag("highlight_selection_button")
+                )
+
                 DockSecondaryButton(
                     label = s.annotate,
                     icon = FoliumIcons.EditNote,
@@ -700,6 +775,19 @@ fun SelectionActionDock(
                 )
             }
         }
+    }
+
+    if (showCustomColorPicker) {
+        CustomColorPickerDialog(
+            initialColor = HighlightTone.SAND.swatch,
+            previewText = selection.selectedText.ifBlank { s.highlight },
+            onConfirm = { pickedColor ->
+                showCustomColorPicker = false
+                showHighlightPalette = false
+                onHighlight(HighlightTone.customIdFor(pickedColor))
+            },
+            onDismiss = { showCustomColorPicker = false }
+        )
     }
 }
 
@@ -843,18 +931,21 @@ fun AnnotationEditorSheet(
     existingAnnotation: AnnotationEntity?,
     onSave: (quote: String, note: String, toneId: String) -> Unit,
     onDelete: ((Long) -> Unit)?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    initialNote: String = ""
 ) {
     val s = LocalFolioStrings.current
     var quoteText by remember { mutableStateOf(existingAnnotation?.selectedText ?: initialQuote) }
-    var noteText by remember { mutableStateOf(existingAnnotation?.note ?: "") }
+    var noteText by remember { mutableStateOf(existingAnnotation?.note ?: initialNote) }
     var selectedToneId by remember { mutableStateOf(existingAnnotation?.toneId ?: HighlightTone.SAND.id) }
+    var showCustomColorPicker by remember { mutableStateOf(false) }
 
-    LaunchedEffect(visible, initialQuote, existingAnnotation) {
+    LaunchedEffect(visible, initialQuote, initialNote, existingAnnotation) {
         if (visible) {
             quoteText = existingAnnotation?.selectedText ?: initialQuote
-            noteText = existingAnnotation?.note ?: ""
+            noteText = existingAnnotation?.note ?: initialNote
             selectedToneId = existingAnnotation?.toneId ?: HighlightTone.SAND.id
+            showCustomColorPicker = false
         }
     }
 
@@ -911,35 +1002,12 @@ fun AnnotationEditorSheet(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    HighlightTone.entries.forEach { tone ->
-                        val isSelected = tone.id == selectedToneId
-                        Surface(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .clickable { selectedToneId = tone.id },
-                            shape = CircleShape,
-                            color = tone.swatch,
-                            border = BorderStroke(
-                                width = if (isSelected) 2.5.dp else 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                            )
-                        ) {
-                            if (isSelected) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Check,
-                                        contentDescription = tone.label,
-                                        modifier = Modifier.size(18.dp),
-                                        tint = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                HighlightColorSwatchRow(
+                    selectedToneId = selectedToneId,
+                    onSelectTone = { selectedToneId = it },
+                    onOpenCustomPicker = { showCustomColorPicker = true },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Row(
@@ -991,6 +1059,341 @@ fun AnnotationEditorSheet(
             }
         }
     }
+
+    if (showCustomColorPicker) {
+        val currentCustom = HighlightTone.parseCustomColor(selectedToneId) ?: HighlightTone.SAND.swatch
+        CustomColorPickerDialog(
+            initialColor = currentCustom,
+            previewText = quoteText.ifBlank { s.highlightToneLabel },
+            onConfirm = { pickedColor ->
+                selectedToneId = HighlightTone.customIdFor(pickedColor)
+                showCustomColorPicker = false
+            },
+            onDismiss = { showCustomColorPicker = false }
+        )
+    }
+}
+
+@Composable
+internal fun HighlightColorSwatchRow(
+    selectedToneId: String,
+    onSelectTone: (String) -> Unit,
+    onOpenCustomPicker: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val s = LocalFolioStrings.current
+    val customColor = remember(selectedToneId) { HighlightTone.parseCustomColor(selectedToneId) }
+    val isCustomSelected = customColor != null
+
+    Row(
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        HighlightTone.entries.forEach { tone ->
+            val isSelected = tone.id == selectedToneId
+            val checkTint = if (tone.swatch.luminance() > 0.55f) Color(0xFF141414) else Color(0xFFF5F3EE)
+            Surface(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable { onSelectTone(tone.id) }
+                    .testTag("highlight_swatch_${tone.id}"),
+                shape = CircleShape,
+                color = tone.swatch,
+                border = BorderStroke(
+                    width = if (isSelected) 2.5.dp else 1.dp,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                )
+            ) {
+                if (isSelected) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = tone.label,
+                            modifier = Modifier.size(16.dp),
+                            tint = checkTint
+                        )
+                    }
+                } else {
+                    Box(modifier = Modifier.semantics { contentDescription = tone.label })
+                }
+            }
+        }
+
+        // Custom color swatch (7th button: opens HSV picker)
+        val rainbowBrush = remember {
+            Brush.sweepGradient(
+                listOf(
+                    Color(0xFFD95B5B),
+                    Color(0xFFD9B25B),
+                    Color(0xFF6BA871),
+                    Color(0xFF5B99C4),
+                    Color(0xFF8B6EC4),
+                    Color(0xFFD95BA6),
+                    Color(0xFFD95B5B)
+                )
+            )
+        }
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(
+                    if (customColor != null) {
+                        Brush.linearGradient(listOf(customColor, customColor))
+                    } else {
+                        rainbowBrush
+                    }
+                )
+                .border(
+                    width = if (isCustomSelected) 2.5.dp else 1.dp,
+                    color = if (isCustomSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    shape = CircleShape
+                )
+                .clickable(onClick = onOpenCustomPicker)
+                .semantics { contentDescription = s.customColorLabel }
+                .testTag("highlight_custom_color_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isCustomSelected && customColor != null) {
+                val checkTint = if (customColor.luminance() > 0.55f) Color(0xFF141414) else Color(0xFFF5F3EE)
+                Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = checkTint
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = FoliumIcons.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CustomColorPickerDialog(
+    initialColor: Color,
+    previewText: String,
+    onConfirm: (Color) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val s = LocalFolioStrings.current
+    val initialHsv = remember(initialColor) {
+        val out = FloatArray(3)
+        val argb = android.graphics.Color.rgb(
+            (initialColor.red.coerceIn(0f, 1f) * 255f + 0.5f).toInt(),
+            (initialColor.green.coerceIn(0f, 1f) * 255f + 0.5f).toInt(),
+            (initialColor.blue.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+        )
+        android.graphics.Color.colorToHSV(argb, out)
+        out
+    }
+    var hue by remember { mutableFloatStateOf(initialHsv[0]) }
+    var saturation by remember { mutableFloatStateOf(initialHsv[1].coerceIn(0.20f, 1f)) }
+    var brightness by remember { mutableFloatStateOf(initialHsv[2].coerceIn(0.25f, 1f)) }
+
+    val selectedColor = remember(hue, saturation, brightness) {
+        Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, saturation, brightness)))
+    }
+    val hexCode = remember(selectedColor) {
+        HighlightTone.customIdFor(selectedColor).removePrefix(HighlightTone.CUSTOM_PREFIX)
+    }
+    val isDarkBg = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val previewHighlight = remember(selectedColor, isDarkBg) {
+        selectedColor.copy(alpha = if (isDarkBg) 0.34f else 0.38f)
+    }
+    val hueSpectrum = remember {
+        Brush.horizontalGradient(
+            listOf(
+                Color(0xFFE53935),
+                Color(0xFFFDD835),
+                Color(0xFF43A047),
+                Color(0xFF00ACC1),
+                Color(0xFF1E88E5),
+                Color(0xFF8E24AA),
+                Color(0xFFE53935)
+            )
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = {
+            Text(
+                text = s.customColorPickerTitle,
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Live highlight preview
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(selectedColor)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = buildAnnotatedString {
+                                    append(previewText)
+                                    addStyle(
+                                        SpanStyle(
+                                            background = previewHighlight,
+                                            textDecoration = TextDecoration.Underline
+                                        ),
+                                        0,
+                                        previewText.length
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = hexCode,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // Hue slider with rainbow track
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = s.hueLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp)
+                                .height(10.dp)
+                                .clip(CircleShape)
+                                .background(hueSpectrum)
+                        )
+                        Slider(
+                            value = hue,
+                            onValueChange = { hue = it },
+                            valueRange = 0f..360f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.85f, 0.90f))),
+                                activeTrackColor = Color.Transparent,
+                                inactiveTrackColor = Color.Transparent
+                            ),
+                            modifier = Modifier.testTag("custom_color_hue_slider")
+                        )
+                    }
+                }
+
+                // Saturation slider
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = s.saturationLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = saturation,
+                        onValueChange = { saturation = it },
+                        valueRange = 0.20f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = selectedColor,
+                            activeTrackColor = selectedColor,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.testTag("custom_color_saturation_slider")
+                    )
+                }
+
+                // Brightness slider
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = s.brightnessLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = brightness,
+                        onValueChange = { brightness = it },
+                        valueRange = 0.25f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = selectedColor,
+                            activeTrackColor = selectedColor,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.testTag("custom_color_brightness_slider")
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(s.cancel)
+            }
+        },
+        confirmButton = {
+            Surface(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable { onConfirm(selectedColor) }
+                    .testTag("custom_color_apply_button"),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ) {
+                Text(
+                    text = s.applyColor,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
+    )
 }
 
 @Composable
@@ -1080,7 +1483,7 @@ fun AnnotationsListSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(annotations, key = { it.id }) { item ->
-                        val tone = HighlightTone.fromId(item.toneId)
+                        val tone = HighlightTone.resolve(item.toneId)
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2271,4 +2674,308 @@ private fun SelectionGuideRow(
         )
     }
 }
+
+@Composable
+fun TranslateSaveTipDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val s = LocalFolioStrings.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
+        shape = MaterialTheme.shapes.large,
+        title = {
+            Text(
+                text = s.translateSaveTipTitle,
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = s.translateSaveTipBody,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = s.translateSaveTipGuideHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(s.cancel)
+            }
+        },
+        confirmButton = {
+            Surface(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(onClick = onConfirm)
+                    .testTag("translate_save_tip_confirm_button"),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ) {
+                Text(
+                    text = s.translateSaveTipConfirm,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
+    )
+}
+
+@Composable
+fun PendingTranslationSaveBanner(
+    quote: String,
+    translatedText: String,
+    onSave: (toneId: String) -> Unit,
+    onEdit: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val s = LocalFolioStrings.current
+    var selectedToneId by remember { mutableStateOf(HighlightTone.SKY.id) }
+    var showCustomColorPicker by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("pending_translation_banner"),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = FoliumIcons.Translate,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = s.detectedTranslationTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("pending_translation_dismiss_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = s.close,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "«$quote»",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Text(
+                        text = translatedText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            HighlightColorSwatchRow(
+                selectedToneId = selectedToneId,
+                onSelectTone = { selectedToneId = it },
+                onOpenCustomPicker = { showCustomColorPicker = true },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("pending_translation_edit_button")
+                ) {
+                    Text(s.editAction)
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable { onSave(selectedToneId) }
+                        .testTag("pending_translation_save_button"),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Text(
+                        text = s.saveTranslationAction,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showCustomColorPicker) {
+        val currentCustom = HighlightTone.parseCustomColor(selectedToneId) ?: HighlightTone.SKY.swatch
+        CustomColorPickerDialog(
+            initialColor = currentCustom,
+            previewText = quote.ifBlank { s.detectedTranslationTitle },
+            onConfirm = { pickedColor ->
+                selectedToneId = HighlightTone.customIdFor(pickedColor)
+                showCustomColorPicker = false
+            },
+            onDismiss = { showCustomColorPicker = false }
+        )
+    }
+}
+
+@Composable
+fun SavedAnnotationPopupDialog(
+    annotation: AnnotationEntity,
+    isDarkMode: Boolean,
+    onCopyNote: () -> Unit,
+    onEdit: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val s = LocalFolioStrings.current
+    val tone = remember(annotation.toneId) { HighlightTone.resolve(annotation.toneId) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
+        shape = MaterialTheme.shapes.large,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(tone.swatch)
+                )
+                Text(
+                    text = s.savedNotePopupTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = annotation.unitLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (annotation.selectedText.isNotBlank()) {
+                    Text(
+                        text = buildAnnotatedString {
+                            append(annotation.selectedText)
+                            addStyle(
+                                SpanStyle(
+                                    background = if (isDarkMode) tone.darkTint else tone.lightTint
+                                ),
+                                0,
+                                annotation.selectedText.length
+                            )
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontStyle = FontStyle.Italic,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = annotation.note,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = onCopyNote,
+                    modifier = Modifier.testTag("saved_popup_copy_button")
+                ) {
+                    Text(s.copy)
+                }
+                TextButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("saved_popup_edit_button")
+                ) {
+                    Text(s.editAction)
+                }
+            }
+        },
+        confirmButton = {
+            Surface(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(onClick = onDismiss)
+                    .testTag("saved_popup_close_button"),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ) {
+                Text(
+                    text = s.close,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
+    )
+}
+
 

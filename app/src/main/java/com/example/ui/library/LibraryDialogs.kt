@@ -139,7 +139,7 @@ internal fun SavedLibraryItemCard(
 ) {
     val s = LocalFolioStrings.current
     val ann = item.annotation
-    val tone = HighlightTone.fromId(ann.toneId)
+    val tone = HighlightTone.resolve(ann.toneId)
     val available = item.isBookAvailable
 
     Surface(

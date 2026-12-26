@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Set 53 crisp vector mark for UI cards -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF141414"
+        android:strokeWidth="2.232"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 13.380,37.500 C 14.712,30.480 20.760,23.568 27.888,18.780" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF141414"
+        android:strokeWidth="2.232"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 15.648,31.200 C 14.640,21.840 20.040,11.220 31.848,10.752 C 33.792,10.680 34.584,11.472 34.728,13.416 C 35.232,19.752 33.936,25.728 30.264,29.832 C 26.952,33.504 22.848,33.360 20.112,31.920" />
+</vector>
